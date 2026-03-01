@@ -52,14 +52,14 @@ export default function AddNewAgentPage() {
   const [company, setCompany] = React.useState("")
   const [location, setLocation] = React.useState("") // city
 
-  // ✅ country select
+  // country select
   const [countryCode, setCountryCode] = React.useState<string>("EG") // default Egypt
   const selectedCountry = React.useMemo(
     () => COUNTRIES.find((c) => c.code === countryCode) ?? COUNTRIES[0],
     [countryCode]
   )
 
-  // ✅ phone digits only (without +20)
+  // phone digits only (without +20)
   const [phoneLocal, setPhoneLocal] = React.useState("")
 
   const fullPhone = React.useMemo(() => {
@@ -94,7 +94,7 @@ export default function AddNewAgentPage() {
       country: countryName.trim(),
       company: company.trim() || undefined,
 
-      // ✅ default inactive
+      // default inactive
       status: "Inactive",
       onTimeRate: 90,
     }
@@ -166,7 +166,7 @@ export default function AddNewAgentPage() {
               />
             </div>
 
-            {/* ✅ Country select first */}
+            {/* Country select first */}
             <div className="space-y-2">
               <Label>Country</Label>
               <Select
@@ -193,7 +193,7 @@ export default function AddNewAgentPage() {
               </div>
             </div>
 
-            {/* ✅ Professional phone: prefix + local digits */}
+            {/* Professional phone: prefix + local digits */}
             <div className="space-y-2">
               <Label>Phone Number</Label>
               <div className="flex gap-2">

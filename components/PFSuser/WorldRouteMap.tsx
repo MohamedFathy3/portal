@@ -36,7 +36,7 @@ function toVB(p: { x: number; y: number; label?: string }) {
 }
 
 /**
- * ✅ Anchor points tuned for Guardian world geometry (Robinson projection)
+ * Anchor points tuned for Guardian world geometry (Robinson projection)
  * These are approximate but visually correct.
  * Add more as you need.
  */

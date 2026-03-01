@@ -121,7 +121,7 @@ export default function UserProfilePage() {
               <span className="font-medium text-[#121826]">{user.email}</span>
             </div>
 
-            {/* ✅ Password intentionally NOT shown */}
+            {/*  Password intentionally NOT shown */}
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Password</span>
               <span className="text-muted-foreground italic">
