@@ -1,4 +1,4 @@
-// lib/shipmentsStore.ts
+
 import type { Shipment, TrackingEvent } from "@/types/shipment";
 
 export type Role = "admin" | "customerService" | "user";
@@ -19,11 +19,7 @@ function safeParse<T>(value: string | null): T | null {
   }
 }
 
-/**
- * ✅ Normalization helper for user searches:
- * - lowercases
- * - removes spaces, dashes, slashes, etc.
- */
+
 export function normalizeLookup(value: string) {
   return (value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -55,25 +51,18 @@ export function findShipmentById(id: string): Shipment | undefined {
   return getShipments().find((s) => s.id === id);
 }
 
-/**
- * ✅ Keep strict match for admin/customerService flows (unchanged).
- */
+
 export function findShipmentByBL(blNumber: string): Shipment | undefined {
   return getShipments().find((s) => s.blNumber === blNumber);
 }
 
-/**
- * ✅ NEW: normalized match for user tracking.
- */
+
 export function findShipmentByBLNormalized(blNumber: string): Shipment | undefined {
   const q = normalizeLookup(blNumber);
   if (!q) return undefined;
   return getShipments().find((s) => normalizeLookup(s.blNumber) === q);
 }
 
-/**
- * ✅ NEW: container normalized match for user tracking.
- */
 export function findShipmentByContainerNormalized(containerId: string): Shipment | undefined {
   const q = normalizeLookup(containerId);
   if (!q) return undefined;
