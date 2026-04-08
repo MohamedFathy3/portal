@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { readSession } from "@/lib/session";
 import {
   Select,
   SelectContent,
@@ -17,21 +16,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { User, Ship, Container, FileText, Plus, ArrowRight } from "lucide-react";
-import type { Shipment } from "@/types/shipment";
-
-/* COUNTRY → CITY DATA */
-const countriesData: Record<string, string[]> = {
-  Egypt: ["Alexandria", "Port Said", "Damietta"],
-  China: ["Shanghai", "Ningbo", "Shenzhen"],
-  UAE: ["Dubai", "Abu Dhabi"],
-};
-const countries = Object.keys(countriesData);
+import { Eye, Container, Plus, Ship, User } from "lucide-react";
+import { createShippingLine } from "@/lib/api/shippingLine";
+import { useRequireAuth } from "@/hooks/useAuthToken";
+import { useAgents } from "@/hooks/useAgents";
+import { useShippingLines } from "@/hooks/useShippingLines";
+import {
+  saveShipmentPreviewData,
+  type ContainerFormValue,
+} from "@/app/src/features/shipments/previewShipmentStorage";
 
 function FormField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -42,81 +40,88 @@ function FormField({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-export default function CreateShipmentPage() {
+export default function NewShipmentPage() {
   const router = useRouter();
+  const pathname = usePathname();
+  const token = useRequireAuth();
+
+  const { agents, isLoading: isLoadingAgents } = useAgents(token);
+  const {
+    shippingLines,
+    isLoading: isLoadingLines,
+    reload: reloadLines,
+    addLine,
+  } = useShippingLines(token);
 
   const [blNumber, setBlNumber] = useState("");
   const [salesman, setSalesman] = useState("");
   const [shipper, setShipper] = useState("");
   const [consignee, setConsignee] = useState("");
-  const [agent, setAgent] = useState<string | undefined>();
+  const [agentId, setAgentId] = useState<number | undefined>();
 
-  const [shippingLines, setShippingLines] = useState(["Maersk", "MSC"]);
-  const [selectedLine, setSelectedLine] = useState<string | undefined>();
+  const [selectedLineId, setSelectedLineId] = useState<number | undefined>();
   const [newLineName, setNewLineName] = useState("");
-  const [arabicName, setArabicName] = useState("");
   const [lineDialogOpen, setLineDialogOpen] = useState(false);
+  const [isCreatingLine, setIsCreatingLine] = useState(false);
 
-  const [polCountry, setPolCountry] = useState<string | null>(null);
-  const [polCity, setPolCity] = useState<string | null>(null);
+  const [polCountry, setPolCountry] = useState("");
+  const [polCity, setPolCity] = useState("");
+  const [podCountry, setPodCountry] = useState("");
+  const [podCity, setPodCity] = useState("");
 
-  const [podCountry, setPodCountry] = useState<string | null>(null);
-  const [podCity, setPodCity] = useState<string | null>(null);
-
-  const [containers, setContainers] = useState([{ id: "", type: "" }]);
-  const [documents, setDocuments] = useState<File[]>([]);
-
-  const addShippingLine = () => {
-    if (!newLineName) return;
-    setShippingLines((prev) => [...prev, newLineName]);
-    setSelectedLine(newLineName);
-    setNewLineName("");
-    setArabicName("");
-    setLineDialogOpen(false);
-  };
+  const [containers, setContainers] = useState<ContainerFormValue[]>([{ id: "", type: "" }]);
 
   const addContainer = () => setContainers((prev) => [...prev, { id: "", type: "" }]);
+
   const updateContainer = (index: number, field: "id" | "type", value: string) => {
     const updated = [...containers];
     updated[index][field] = value;
     setContainers(updated);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) setDocuments(Array.from(e.target.files));
+  const handleAddShippingLine = async () => {
+    if (!token || !newLineName.trim()) return;
+    setIsCreatingLine(true);
+    try {
+      const trimmedName = newLineName.trim();
+      const createdLine = await createShippingLine(trimmedName, token);
+      if (createdLine) {
+        addLine(createdLine);
+        setSelectedLineId(createdLine.id);
+      } else {
+        await reloadLines();
+        const matched = shippingLines.find(
+          (l) => l.name.trim().toLowerCase() === trimmedName.toLowerCase()
+        );
+        if (matched) setSelectedLineId(matched.id);
+      }
+      setNewLineName("");
+      setLineDialogOpen(false);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Failed to create shipping line");
+    } finally {
+      setIsCreatingLine(false);
+    }
   };
 
-  const handleSaveShipment = () => {
-    const session = readSession();
-    if (!session?.role || !session.userId) {
-      router.replace("/");
-      return;
-    }
-
-    const data: Shipment = {
-      id: crypto.randomUUID(),
-      blNumber,
+  const handlePreview = () => {
+    const shipmentData = {
+      bl_number: blNumber,
       salesman,
       shipper,
       consignee,
-      agent,
-      polCountry: polCountry ?? "",
-      polCity: polCity ?? "",
-      podCountry: podCountry ?? "",
-      podCity: podCity ?? "",
-      carrier: selectedLine ?? "",
-      containers,
-      documents: documents.map((f) => f.name),
-      status: "Pending",
-      createdAt: new Date().toISOString(),
-      createdByUserId: session.userId,
-      trackingEvents: [],
+      agent_id: agentId,
+      shipping_line_id: selectedLineId,
+      pol_country: polCountry,
+      pol_city: polCity,
+      pod_country: podCountry,
+      pod_city: podCity,
+      containers: containers.map((c) => ({ id: c.id, type: c.type })),
     };
 
-    sessionStorage.setItem("shipmentPreview", JSON.stringify(data));
-
-    const base = session.role === "customerService" ? "/customerService" : "/admin";
-    router.push(`${base}/previewShipment`);
+    const basePath = pathname.startsWith("/customerService") ? "/customerService" : "/admin";
+    saveShipmentPreviewData(shipmentData);
+    router.push(`${basePath}/previewShipment`);
   };
 
   return (
@@ -128,10 +133,8 @@ export default function CreateShipmentPage() {
             Fill in the details below to register a new freight order
           </p>
         </div>
-
-        <Button onClick={handleSaveShipment} className="bg-[#f26d21] text-white">
-          Save Shipment
-          <ArrowRight className="ml-2 h-4 w-4" />
+        <Button onClick={handlePreview} className="bg-[#f26d21] text-white">
+          Preview <Eye className="ml-2 h-4 w-4" />
         </Button>
       </div>
 
@@ -151,7 +154,6 @@ export default function CreateShipmentPage() {
                   <Input value={salesman} onChange={(e) => setSalesman(e.target.value)} />
                 </FormField>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <FormField label="Shipper">
                   <Input value={shipper} onChange={(e) => setShipper(e.target.value)} />
@@ -160,15 +162,22 @@ export default function CreateShipmentPage() {
                   <Input value={consignee} onChange={(e) => setConsignee(e.target.value)} />
                 </FormField>
               </div>
-
               <FormField label="Agent">
-                <Select value={agent} onValueChange={setAgent}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Forwarding Agent Name" />
+                <Select
+                  value={agentId !== undefined ? String(agentId) : undefined}
+                  onValueChange={(v) => setAgentId(Number(v))}
+                >
+                  <SelectTrigger>
+                    <SelectValue
+                      placeholder={isLoadingAgents ? "Loading..." : "Forwarding Agent Name"}
+                    />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="agent1">Agent One</SelectItem>
-                    <SelectItem value="agent2">Agent Two</SelectItem>
+                    {agents.map((agent) => (
+                      <SelectItem key={agent.id} value={String(agent.id)}>
+                        {agent.name}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -182,124 +191,65 @@ export default function CreateShipmentPage() {
             </CardHeader>
             <CardContent className="space-y-6">
               <FormField label="Shipping Line">
-                <div className="flex gap-2 mt-1">
-                  <Select value={selectedLine} onValueChange={setSelectedLine}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select Shipping Line" />
+                <div className="flex gap-2">
+                  <Select
+                    value={selectedLineId !== undefined ? String(selectedLineId) : undefined}
+                    onValueChange={(v) => setSelectedLineId(Number(v))}
+                  >
+                    <SelectTrigger>
+                      <SelectValue
+                        placeholder={isLoadingLines ? "Loading..." : "Select Shipping Line"}
+                      />
                     </SelectTrigger>
                     <SelectContent>
                       {shippingLines.map((line) => (
-                        <SelectItem key={line} value={line}>
-                          {line}
+                        <SelectItem key={line.id} value={String(line.id)}>
+                          {line.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-
                   <Dialog open={lineDialogOpen} onOpenChange={setLineDialogOpen}>
                     <DialogTrigger asChild>
                       <Button variant="outline" size="icon">
                         <Plus className="h-4 w-4" />
                       </Button>
                     </DialogTrigger>
-
-                    <DialogContent className="bg-white border-white">
+                    <DialogContent>
                       <DialogHeader>
                         <DialogTitle>Add Shipping Line</DialogTitle>
                       </DialogHeader>
                       <div className="space-y-4">
                         <FormField label="Shipping Line Name *">
-                          <Input value={newLineName} onChange={(e) => setNewLineName(e.target.value)} />
-                        </FormField>
-                        <FormField label="Arabic Name">
-                          <Input value={arabicName} onChange={(e) => setArabicName(e.target.value)} />
+                          <Input
+                            value={newLineName}
+                            onChange={(e) => setNewLineName(e.target.value)}
+                          />
                         </FormField>
                       </div>
                       <DialogFooter>
-                        <Button onClick={addShippingLine} className="bg-[#f26d21] text-white">
-                          Save
+                        <Button onClick={handleAddShippingLine} disabled={isCreatingLine}>
+                          {isCreatingLine ? "Saving..." : "Save"}
                         </Button>
                       </DialogFooter>
                     </DialogContent>
                   </Dialog>
                 </div>
               </FormField>
-
               <div className="grid grid-cols-2 gap-4">
                 <FormField label="POL Country">
-                  <Select
-                    value={polCountry ?? ""}
-                    onValueChange={(v) => {
-                      setPolCountry(v);
-                      setPolCity(null);
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select Country" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {countries.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Input value={polCountry} onChange={(e) => setPolCountry(e.target.value)} />
                 </FormField>
-
                 <FormField label="POL City">
-                  <Select value={polCity ?? ""} onValueChange={setPolCity} disabled={!polCountry}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select City" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {polCountry &&
-                        countriesData[polCountry].map((city) => (
-                          <SelectItem key={city} value={city}>
-                            {city}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <Input value={polCity} onChange={(e) => setPolCity(e.target.value)} />
                 </FormField>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <FormField label="POD Country">
-                  <Select
-                    value={podCountry ?? ""}
-                    onValueChange={(v) => {
-                      setPodCountry(v);
-                      setPodCity(null);
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select Country" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {countries.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Input value={podCountry} onChange={(e) => setPodCountry(e.target.value)} />
                 </FormField>
-
                 <FormField label="POD City">
-                  <Select value={podCity ?? ""} onValueChange={setPodCity} disabled={!podCountry}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select City" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {podCountry &&
-                        countriesData[podCountry].map((city) => (
-                          <SelectItem key={city} value={city}>
-                            {city}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <Input value={podCity} onChange={(e) => setPodCity(e.target.value)} />
                 </FormField>
               </div>
             </CardContent>
@@ -320,7 +270,10 @@ export default function CreateShipmentPage() {
                     value={c.id}
                     onChange={(e) => updateContainer(i, "id", e.target.value)}
                   />
-                  <Select value={c.type} onValueChange={(v) => updateContainer(i, "type", v)}>
+                  <Select
+                    value={c.type || undefined}
+                    onValueChange={(v) => updateContainer(i, "type", v)}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Type" />
                     </SelectTrigger>
@@ -332,29 +285,7 @@ export default function CreateShipmentPage() {
                 </div>
               ))}
               <Button variant="outline" className="w-full" onClick={addContainer}>
-                <Plus className="mr-2 h-4 w-4" />
-                Add another container
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex items-center gap-2">
-              <FileText className="text-[#f26d21]" />
-              <CardTitle className="text-[#37384E]">Provided Documents</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col items-center space-y-3">
-              <p>Commercial Invoice</p>
-              <p>Packing List</p>
-              <p>B/L Draft</p>
-              <input type="file" multiple hidden id="docs" onChange={handleFileUpload} />
-              <Button
-                variant="outline"
-                className="flex items-center justify-center gap-2"
-                onClick={() => document.getElementById("docs")?.click()}
-              >
-                <Plus className="h-4 w-4" />
-                Upload Documents
+                <Plus className="mr-2 h-4 w-4" /> Add another container
               </Button>
             </CardContent>
           </Card>

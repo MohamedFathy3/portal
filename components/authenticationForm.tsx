@@ -6,82 +6,8 @@ import { Button } from "./ui/button";
 import { User, Key } from "lucide-react";
 import { useRouter } from "next/navigation";
 import * as React from "react";
-
-type Role = "admin" | "customerService" | "user";
-
-type AppUser = {
-  id: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  createdAt: string;
-};
-
-type Session = {
-  userId: string;
-  role: Role;
-  email: string;
-  username: string;
-  loginAt: string;
-};
-
-const USERS_KEY = "pfs_users_v1";
-const SESSION_KEY = "pfs_session_v1";
-
-function seedUsersIfEmpty() {
-  if (typeof window === "undefined") return;
-  const raw = window.localStorage.getItem(USERS_KEY);
-  if (raw) return;
-
-  const now = new Date().toISOString();
-  const seed: AppUser[] = [
-    {
-      id: "u_admin_1",
-      email: "admin@pfs.com",
-      username: "admin",
-      password: "Admin@123",
-      role: "admin",
-      createdAt: now,
-    },
-    {
-      id: "u_cs_1",
-      email: "cs@pfs.com",
-      username: "customerservice",
-      password: "CS@123",
-      role: "customerService",
-      createdAt: now,
-    },
-    {
-      id: "u_user_1",
-      email: "user@pfs.com",
-      username: "user",
-      password: "User@123",
-      role: "user",
-      createdAt: now,
-    },
-  ];
-
-  window.localStorage.setItem(USERS_KEY, JSON.stringify(seed));
-}
-
-function readUsers(): AppUser[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(USERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as AppUser[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeSession(session: Session) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  window.dispatchEvent(new Event("session-changed"));
-}
+import { login } from "@/lib/api/auth";
+import { writeSession, type Role } from "@/lib/session";
 
 function redirectForRole(role: Role) {
   if (role === "admin") return "/admin";
@@ -93,40 +19,39 @@ export default function AuthenticationForm() {
   const router = useRouter();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [error, setError] = React.useState("");
+  const [isLoading, setIsLoading] = React.useState(false);
 
-  React.useEffect(() => {
-    seedUsersIfEmpty();
-  }, []);
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
+    setIsLoading(true);
 
-    const id = email.trim().toLowerCase();
-    const pw = password;
+    try {
+      const result = await login(email.trim(), password);
 
-    const users = readUsers();
+      window.localStorage.setItem("auth_token", result.token);
 
-    // Login by email OR username (you kept the label "Email" as requested)
-    const found = users.find(
-      (u) => u.email.toLowerCase() === id || u.username.toLowerCase() === id
-    );
+      writeSession({
+        userId: String(result.data.id),
+        role: result.data.role,
+        email: result.data.email,
+        username: result.data.name,
+        loginAt: new Date().toISOString(),
+      });
 
-    if (!found || found.password !== pw) {
-      // No UI changes requested, so we won't render an error component.
-      // For now, just log it (you can later add toast without changing layout).
-      console.warn("Invalid credentials");
-      return;
+      router.push(redirectForRole(result.data.role));
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Invalid credentials";
+
+      console.warn("Login failed:", err);
+      setError(message);
+    } finally {
+      setIsLoading(false);
     }
-
-    writeSession({
-      userId: found.id,
-      role: found.role,
-      email: found.email,
-      username: found.username,
-      loginAt: new Date().toISOString(),
-    });
-
-    router.push(redirectForRole(found.role));
   };
 
   return (
@@ -184,6 +109,12 @@ export default function AuthenticationForm() {
             />
           </div>
 
+          {error ? (
+            <p className="text-sm text-red-500" role="alert">
+              {error}
+            </p>
+          ) : null}
+
           <span className="flex justify-end text-[14px] font-medium text-[#f26d21] cursor-pointer">
             Forgot Password?
           </span>
@@ -192,8 +123,9 @@ export default function AuthenticationForm() {
             type="submit"
             className="mt-4 bg-[#f26d21] hover:bg-[#f26d21]/60 font-bold text-xl"
             size="xl"
+            disabled={isLoading}
           >
-            Log In
+            {isLoading ? "Logging In..." : "Log In"}
           </Button>
 
           <p className="text-center text-[14px] font-medium text-[#9aa0b3]">
