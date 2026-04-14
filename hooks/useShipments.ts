@@ -1,44 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchAllShipments } from "@/lib/api/shipments";
+import { fetchAllShipments, mapShipmentToUI } from "@/lib/api/shipments";
 import { getSessionToken, readSession, type Scope, type Session } from "@/lib/session";
-import type { ShipmentApiItem, ShipmentApiLinks, ShipmentApiMeta, ShipmentUI, ShipmentUIStatus } from "@/types/shipment";
+import type { ShipmentApiItem, ShipmentApiLinks, ShipmentApiMeta, ShipmentUI } from "@/types/shipment";
 
 type UseShipmentsOptions = {
   scope: Scope;
 };
 
+type ShipmentsCache = {
+  data: ShipmentApiItem[];
+  meta?: ShipmentApiMeta;
+  links?: ShipmentApiLinks;
+  token: string;
+  fetchedAt: number;
+};
+
+const SHIPMENTS_STALE_TIME = 5 * 60 * 1000;
+
+let cachedShipments: ShipmentsCache | null = null;
+let inflightRequest: Promise<ShipmentsCache> | null = null;
+
 function normalizeValue(value: unknown): string {
   return String(value ?? "").trim().toLowerCase();
-}
-
-function buildRoute(shipment: ShipmentApiItem): string {
-  const pol = [shipment.pol_city, shipment.pol_country].filter(Boolean).join(", ").trim();
-  const pod = [shipment.pod_city, shipment.pod_country].filter(Boolean).join(", ").trim();
-  return `${pol || "-"} \u2192 ${pod || "-"}`;
-}
-
-function mapStatus(status: unknown): ShipmentUIStatus {
-  const normalized = normalizeValue(status);
-
-  if (normalized === "draft") return "Pending";
-  if (normalized === "in_transit" || normalized === "in transit") return "In Transit";
-  if (normalized === "delivered") return "Delivered";
-  if (normalized === "exception" || normalized === "exceptions") return "Exception";
-
-  return "Pending";
-}
-
-function mapShipmentToUI(shipment: ShipmentApiItem): ShipmentUI {
-  return {
-    id: Number(shipment.id ?? 0),
-    blNumber: shipment.bl_number || "-",
-    route: buildRoute(shipment),
-    carrier: shipment.shippingLine?.name || shipment.shipping_line?.name || "-",
-    status: mapStatus(shipment.status),
-    createdAt: shipment.created_at || shipment.createdAt || new Date(0).toISOString(),
-  };
 }
 
 function matchesSessionOwner(shipment: ShipmentApiItem, session: Session | null): boolean {
@@ -92,17 +77,59 @@ function filterShipmentsByScope(shipments: ShipmentApiItem[], scope: Scope, sess
   return shipments.filter((shipment) => matchesSessionOwner(shipment, session));
 }
 
+function isCacheFresh(token: string) {
+  return (
+    cachedShipments !== null &&
+    cachedShipments.token === token &&
+    Date.now() - cachedShipments.fetchedAt < SHIPMENTS_STALE_TIME
+  );
+}
+
+async function loadShipmentsFromSource(token: string, forceRefresh = false): Promise<ShipmentsCache> {
+  if (!forceRefresh && isCacheFresh(token) && cachedShipments) {
+    return cachedShipments;
+  }
+
+  if (!forceRefresh && inflightRequest) {
+    return inflightRequest;
+  }
+
+  inflightRequest = fetchAllShipments(token)
+    .then((response) => {
+      const nextCache: ShipmentsCache = {
+        data: response.data,
+        meta: response.meta,
+        links: response.links,
+        token,
+        fetchedAt: Date.now(),
+      };
+
+      cachedShipments = nextCache;
+      return nextCache;
+    })
+    .finally(() => {
+      inflightRequest = null;
+    });
+
+  return inflightRequest;
+}
+
+export function invalidateShipmentsCache() {
+  cachedShipments = null;
+}
+
 export function useShipments({ scope }: UseShipmentsOptions) {
   const [data, setData] = useState<ShipmentUI[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [meta, setMeta] = useState<ShipmentApiMeta | undefined>(undefined);
   const [links, setLinks] = useState<ShipmentApiLinks | undefined>(undefined);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
 
-    const loadShipments = async () => {
+    const loadShipments = async (forceRefresh = false) => {
       const session = readSession();
       const token = getSessionToken();
 
@@ -117,11 +144,14 @@ export function useShipments({ scope }: UseShipmentsOptions) {
         return;
       }
 
-      setLoading(true);
+      const showLoading = forceRefresh || !isCacheFresh(token);
+      if (showLoading) {
+        setLoading(true);
+      }
       setError(null);
 
       try {
-        const response = await fetchAllShipments(token);
+        const response = await loadShipmentsFromSource(token, forceRefresh);
         if (cancelled) return;
 
         const visibleShipments = filterShipmentsByScope(response.data, scope, session);
@@ -142,7 +172,7 @@ export function useShipments({ scope }: UseShipmentsOptions) {
       }
     };
 
-    loadShipments();
+    void loadShipments();
 
     const reload = () => {
       void loadShipments();
@@ -154,7 +184,17 @@ export function useShipments({ scope }: UseShipmentsOptions) {
       cancelled = true;
       window.removeEventListener("session-changed", reload);
     };
-  }, [scope]);
+  }, [scope, reloadKey]);
 
-  return { data, loading, error, meta, links };
+  return {
+    data,
+    loading,
+    error,
+    meta,
+    links,
+    refetch: () => {
+      invalidateShipmentsCache();
+      setReloadKey((value) => value + 1);
+    },
+  };
 }

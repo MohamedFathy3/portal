@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useRouter } from "next/navigation"
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -38,6 +39,7 @@ import type { Scope } from "@/lib/session"
 import type { ShipmentUI } from "@/types/shipment"
 
 export default function AllShipmentsTable({ scope }: { scope: Scope }) {
+  const router = useRouter()
   const { data, loading, error } = useShipments({ scope })
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
@@ -230,6 +232,7 @@ export default function AllShipmentsTable({ scope }: { scope: Scope }) {
               rows.map((row) => (
                 <TableRow
                   key={row.id}
+                  onClick={() => router.push(`/shipments/${encodeURIComponent(String(row.original.id))}`)}
                   className="odd:bg-white even:bg-gray-50 hover:bg-gray-100 transition-colors"
                 >
                   {row.getVisibleCells().map((cell) => (

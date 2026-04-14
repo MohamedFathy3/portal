@@ -1,6 +1,13 @@
 // app/src/types/shipment.ts
 
 export type ShipmentStatus = "Pending" | "In Transit" | "Delivered" | "Exceptions";
+export type ShipmentApiStatus =
+  | "draft"
+  | "in_transit"
+  | "on_the_way"
+  | "arrived"
+  | "delivered"
+  | "cancelled";
 
 export type ShipmentUIStatus = "Pending" | "In Transit" | "Delivered" | "Exception";
 
@@ -11,6 +18,7 @@ export type ShipmentUI = {
   carrier: string;
   status: ShipmentUIStatus;
   createdAt: string;
+  rawStatus: ShipmentApiStatus;
 };
 
 export type ShipmentApiPerson = {
@@ -20,12 +28,37 @@ export type ShipmentApiPerson = {
 };
 
 export type ShipmentApiCarrier = {
+  id?: number | string;
   name?: string;
+};
+
+export type ShipmentApiAgent = {
+  id?: number | string;
+  name?: string;
+};
+
+export type ShipmentApiContainer = {
+  id?: string;
+  type?: string;
+};
+
+export type ShipmentApiTrackingEvent = {
+  id?: number | string;
+  status?: string;
+  location?: string;
+  last_event_description?: string;
+  description?: string;
+  event_date?: string;
+  eventDate?: string;
+  created_at?: string;
+  createdAt?: string;
 };
 
 export type ShipmentApiItem = {
   id?: number | string;
   bl_number?: string;
+  shipper?: string;
+  consignee?: string;
   pol_city?: string;
   pol_country?: string;
   pod_city?: string;
@@ -48,6 +81,17 @@ export type ShipmentApiItem = {
   created_by_user_id?: number | string;
   createdByUserId?: number | string;
   created_by_user?: ShipmentApiPerson;
+  agent?: string | ShipmentApiAgent;
+  container?: ShipmentApiContainer[];
+  containers?: ShipmentApiContainer[];
+  file?: string[] | number | null;
+  files?: string[];
+  documents?: string[];
+  last_event_description?: string;
+  event_date?: string;
+  location?: string;
+  tracking_events?: ShipmentApiTrackingEvent[];
+  trackingEvents?: ShipmentApiTrackingEvent[];
   shippingLine?: ShipmentApiCarrier;
   shipping_line?: ShipmentApiCarrier;
 };
@@ -85,6 +129,20 @@ export type ShipmentIndexResponse = {
   message?: string;
 };
 
+export type ShipmentDetailsResponse =
+  | ShipmentApiItem
+  | {
+      data?: ShipmentApiItem;
+      message?: string;
+    };
+
+export type UpdateShipmentStatusPayload = {
+  status: ShipmentApiStatus;
+  location: string;
+  last_event_description: string;
+  event_date: string;
+};
+
 export type ContainerItem = {
   id: string;
   type: string; // "20" | "40"
@@ -119,6 +177,7 @@ export type Shipment = {
   documents: string[];
 
   status: ShipmentStatus;
+  rawStatus: ShipmentApiStatus;
   createdAt: string; // ISO
 
   // role visibility
