@@ -2,70 +2,11 @@
 
 import * as React from "react";
 import { Package, Truck, AlertCircle, Calendar } from "lucide-react";
+import { useShipments } from "@/hooks/useShipments";
+import type { Scope } from "@/lib/session";
+import type { ShipmentUI } from "@/types/shipment";
 
-type Scope = "all" | "mine";
-
-type ShipmentStatus = "Pending" | "In Transit" | "Delivered" | "Exception";
-
-type Shipment = {
-  id: string;
-  status: ShipmentStatus;
-  assignedToUserId?: string;
-  createdAt?: string;
-};
-
-type Session = {
-  userId: string;
-  role: "admin" | "customerService" | "user";
-  email: string;
-  username: string;
-  loginAt: string;
-};
-
-const SESSION_KEY = "pfs_session_v1";
-const SHIPMENTS_KEY = "pfs_shipments_v1";
-
-function readSession(): Session | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as Session) : null;
-  } catch {
-    return null;
-  }
-}
-
-function readShipments(): Shipment[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(SHIPMENTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Shipment[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-// Optional seed so you SEE numbers even without backend
-function seedShipmentsIfEmpty() {
-  if (typeof window === "undefined") return;
-  const raw = window.localStorage.getItem(SHIPMENTS_KEY);
-  if (raw) return;
-
-  const now = new Date().toISOString();
-  const seed: Shipment[] = [
-    { id: "s1", status: "In Transit", assignedToUserId: "u_cs_1", createdAt: now },
-    { id: "s2", status: "Pending", assignedToUserId: "u_cs_1", createdAt: now },
-    { id: "s3", status: "Exception", assignedToUserId: "u_admin_1", createdAt: now },
-    { id: "s4", status: "Delivered", assignedToUserId: "u_cs_1", createdAt: now },
-    { id: "s5", status: "In Transit", assignedToUserId: "u_admin_1", createdAt: now },
-  ];
-
-  window.localStorage.setItem(SHIPMENTS_KEY, JSON.stringify(seed));
-}
-
-function computeCounts(list: Shipment[]) {
+function computeCounts(list: ShipmentUI[]) {
   let total = 0;
   let inTransit = 0;
   let pending = 0;
@@ -82,26 +23,8 @@ function computeCounts(list: Shipment[]) {
 }
 
 export default function CountCards({ scope }: { scope: Scope }) {
-  const [values, setValues] = React.useState({
-    total: 0,
-    inTransit: 0,
-    pending: 0,
-    exceptions: 0,
-  });
-
-  React.useEffect(() => {
-    seedShipmentsIfEmpty();
-
-    const session = readSession();
-    const all = readShipments();
-
-    const filtered =
-      scope === "all"
-        ? all
-        : all.filter((s) => s.assignedToUserId && s.assignedToUserId === session?.userId);
-
-    setValues(computeCounts(filtered));
-  }, [scope]);
+  const { data, loading, error } = useShipments({ scope });
+  const values = computeCounts(data);
 
   const SHIPMENT_CARDS = [
     {
@@ -181,6 +104,22 @@ export default function CountCards({ scope }: { scope: Scope }) {
       },
     },
   ];
+
+  if (loading) {
+    return (
+      <div className="flex h-32 items-center justify-center text-gray-500">
+        Loading shipments...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        {error}
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

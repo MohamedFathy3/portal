@@ -7,6 +7,7 @@ export type Session = {
   email: string;
   username: string;
   loginAt: string;
+  token?: string;
 };
 
 export const SESSION_KEY = "pfs_session_v1";
@@ -36,4 +37,15 @@ export function clearSession() {
 export function getScopeFromSession(): Scope {
   const s = readSession();
   return s?.role === "admin" ? "all" : "mine";
+}
+
+export function getSessionToken(): string | null {
+  if (typeof window === "undefined") return null;
+
+  const session = readSession();
+  if (session?.token) {
+    return session.token;
+  }
+
+  return window.localStorage.getItem("auth_token");
 }

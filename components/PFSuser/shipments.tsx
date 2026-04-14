@@ -33,68 +33,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { useShipments } from "@/hooks/useShipments"
+import type { Scope } from "@/lib/session"
+import type { ShipmentUI } from "@/types/shipment"
 
-import { readSession } from "@/lib/session"
-import { getShipmentsForSession } from "@/lib/shipmentsStore"
-import type { Shipment as StoredShipment } from "@/types/shipment"
-
-type RowShipment = {
-  blNumber: string
-  route: string
-  carrier: string
-  status: StoredShipment["status"]
-  createdAt: string
-}
-
-function buildRoute(s: StoredShipment) {
-  const pol = [s.polCity, s.polCountry].filter(Boolean).join(", ").trim()
-  const pod = [s.podCity, s.podCountry].filter(Boolean).join(", ").trim()
-  return `${pol || "-"} → ${pod || "-"}`
-}
-
-// ✅ map Stored Shipment -> table row (keep UI same)
-function toRow(s: StoredShipment): RowShipment {
-  return {
-    blNumber: s.blNumber,
-    route: buildRoute(s),
-    carrier: s.carrier || "-",
-    status: s.status,
-    createdAt: s.createdAt,
-  }
-}
-
-function loadForCurrentUser(): RowShipment[] {
-  const session = readSession()
-  const visible = getShipmentsForSession(session)
-  return visible.map(toRow)
-}
-
-export default function AllShipmentsTable() {
-  const [data, setData] = React.useState<RowShipment[]>([])
-  const [loading, setLoading] = React.useState(true)
+export default function AllShipmentsTable({ scope }: { scope: Scope }) {
+  const { data, loading, error } = useShipments({ scope })
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({})
   const [rowSelection, setRowSelection] = React.useState({})
   const [pageSize, setPageSize] = React.useState(10)
 
-  React.useEffect(() => {
-    // initial load
-    setData(loadForCurrentUser())
-    setLoading(false)
-
-    // live updates when new shipment saved
-    const onChanged = () => setData(loadForCurrentUser())
-    window.addEventListener("shipments-changed", onChanged)
-    window.addEventListener("session-changed", onChanged)
-
-    return () => {
-      window.removeEventListener("shipments-changed", onChanged)
-      window.removeEventListener("session-changed", onChanged)
-    }
-  }, [])
-
-  const columns: ColumnDef<RowShipment>[] = [
+  const columns: ColumnDef<ShipmentUI>[] = [
     {
       accessorKey: "blNumber",
       header: "B/L Number",
@@ -120,12 +71,12 @@ export default function AllShipmentsTable() {
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => {
-        const status = row.getValue("status") as RowShipment["status"]
-        const styles: Record<RowShipment["status"], string> = {
+        const status = row.getValue("status") as ShipmentUI["status"]
+        const styles: Record<ShipmentUI["status"], string> = {
           "In Transit": "border-purple-600 bg-purple-100 text-purple-700",
           Pending: "border-amber-500 bg-amber-100 text-amber-700",
           Delivered: "border-emerald-500 bg-emerald-100 text-emerald-700",
-          Exceptions: "border-red-500 bg-red-50 text-red-700",
+          Exception: "border-red-500 bg-red-50 text-red-700",
         }
 
         return (
@@ -166,6 +117,14 @@ export default function AllShipmentsTable() {
     return (
       <div className="flex h-64 items-center justify-center text-gray-500">
         Loading shipments...
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="flex h-64 items-center justify-center rounded-xl border bg-white px-6 text-center text-gray-500 shadow-sm">
+        {error}
       </div>
     )
   }

@@ -38,6 +38,7 @@ export default function AuthenticationForm() {
         email: result.data.email,
         username: result.data.name,
         loginAt: new Date().toISOString(),
+        token: result.token,
       });
 
       router.push(redirectForRole(result.data.role));
