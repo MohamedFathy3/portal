@@ -5,7 +5,6 @@ import type {
   ShipmentApiItem,
   ShipmentApiLinks,
   ShipmentApiMeta,
-  ShipmentApiStatus,
   ShipmentDetailsResponse,
   ShipmentIndexRequest,
   ShipmentIndexResponse,
@@ -15,6 +14,7 @@ import type {
   TrackingEvent,
   UpdateShipmentStatusPayload,
 } from "@/types/shipment";
+import { mapShipmentStatus, normalizeApiStatus } from "@/lib/statusMapper";
 
 const DEFAULT_REQUEST: ShipmentIndexRequest = {
   filters: {},
@@ -71,24 +71,6 @@ async function parseApiResponse<T>(response: Response, fallbackMessage: string):
   return payload as T;
 }
 
-function normalizeValue(value: unknown): string {
-  return String(value ?? "").trim().toLowerCase();
-}
-
-function normalizeApiStatus(status: unknown): ShipmentApiStatus {
-  const normalized = normalizeValue(status);
-
-  if (normalized === "in_transit" || normalized === "in transit") return "in_transit";
-  if (normalized === "on_the_way" || normalized === "on the way") return "on_the_way";
-  if (normalized === "arrived") return "arrived";
-  if (normalized === "delivered") return "delivered";
-  if (normalized === "cancelled" || normalized === "exception" || normalized === "exceptions") {
-    return "cancelled";
-  }
-
-  return "draft";
-}
-
 function readPersonName(value: ShipmentApiItem["salesman"] | ShipmentApiItem["agent"]) {
   if (typeof value === "string") return value;
   return value?.name || "";
@@ -106,33 +88,11 @@ export function buildShipmentRoute(shipment: ShipmentApiItem | Shipment): string
 }
 
 export function mapShipmentStatusToUI(status: unknown): ShipmentUIStatus {
-  const normalized = normalizeApiStatus(status);
-
-  if (normalized === "draft") return "Pending";
-  if (normalized === "in_transit" || normalized === "on_the_way" || normalized === "arrived") {
-    return "In Transit";
-  }
-  if (normalized === "delivered") return "Delivered";
-  if (normalized === "cancelled") {
-    return "Exception";
-  }
-
-  return "Pending";
+  return mapShipmentStatus(String(status ?? "")) as ShipmentUIStatus;
 }
 
 export function mapShipmentStatusToDetails(status: unknown): ShipmentStatus {
-  const normalized = normalizeApiStatus(status);
-
-  if (normalized === "draft") return "Pending";
-  if (normalized === "in_transit" || normalized === "on_the_way" || normalized === "arrived") {
-    return "In Transit";
-  }
-  if (normalized === "delivered") return "Delivered";
-  if (normalized === "cancelled") {
-    return "Exceptions";
-  }
-
-  return "Pending";
+  return mapShipmentStatus(String(status ?? "")) as ShipmentStatus;
 }
 
 function mapContainer(container: ShipmentApiContainer, index: number): ContainerItem {

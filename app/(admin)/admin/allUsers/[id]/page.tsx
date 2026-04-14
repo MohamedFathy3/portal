@@ -7,65 +7,48 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Pencil } from "lucide-react";
+import { useUsers } from "@/hooks/useUsers";
+import { mapUserRole } from "@/lib/api/users";
 
-type Role = "admin" | "customerService" | "user";
-
-type AppUser = {
-  id: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  createdAt: string;
-};
-
-const USERS_KEY = "pfs_users_v1";
-
-function safeParse(json: string | null): AppUser[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as AppUser[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function readUsers(): AppUser[] {
-  if (typeof window === "undefined") return [];
-  return safeParse(window.localStorage.getItem(USERS_KEY));
-}
-
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: string }) {
   if (role === "admin")
-    return <Badge className="bg-orange-500 text-white hover:bg-orange-500">Admin</Badge>;
-  if (role === "customerService")
-    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">Customer Service</Badge>;
-  return <Badge className="bg-slate-700 text-white hover:bg-slate-700">User</Badge>;
+    return <Badge className="bg-purple-600 text-white hover:bg-purple-600">{mapUserRole(role)}</Badge>;
+  if (role === "customer_service")
+    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">{mapUserRole(role)}</Badge>;
+  return <Badge className="bg-slate-500 text-white hover:bg-slate-500">{mapUserRole(role)}</Badge>;
 }
 
 export default function UserProfilePage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const userId = params?.id;
+  const { users, loading, error } = useUsers();
+  const user = React.useMemo(
+    () => users.find((entry) => String(entry.id) === userId) ?? null,
+    [userId, users]
+  );
 
-  const [user, setUser] = React.useState<AppUser | null>(null);
+  if (loading) {
+    return (
+      <div className="p-6">
+        <Card className="bg-white border-muted/60">
+          <CardContent className="p-6 text-sm text-muted-foreground">
+            Loading user...
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
-  React.useEffect(() => {
-    const load = () => {
-      const all = readUsers();
-      const found = all.find((u) => u.id === userId) ?? null;
-      setUser(found);
-    };
-
-    load();
-    window.addEventListener("users-changed", load);
-    window.addEventListener("storage", load);
-    return () => {
-      window.removeEventListener("users-changed", load);
-      window.removeEventListener("storage", load);
-    };
-  }, [userId]);
+  if (error) {
+    return (
+      <div className="p-6">
+        <Card className="bg-white border-muted/60">
+          <CardContent className="p-6 text-sm text-muted-foreground">{error}</CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -113,7 +96,7 @@ export default function UserProfilePage() {
 
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Username</span>
-              <span className="font-medium text-[#121826]">{user.username}</span>
+              <span className="font-medium text-[#121826]">{user.name}</span>
             </div>
 
             <div className="flex items-center justify-between">

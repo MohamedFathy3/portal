@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import ShipmentDetails from "@/components/PFSuser/shipment-details/ShipmentDetails";
+import ShipmentDetails from "@/components/shipment/ShipmentDetails";
 import { useShipmentDetails } from "@/hooks/useShipmentDetails";
 
 export default function ShipmentDetailsPage() {

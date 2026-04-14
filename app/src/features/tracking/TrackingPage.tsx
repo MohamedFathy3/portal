@@ -6,26 +6,21 @@ import { Search, MapPin } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import ShipmentDetails from "@/components/PFSuser/shipment-details/ShipmentDetails";
+import ShipmentDetails from "@/components/shipment/ShipmentDetails";
+import { STATUS_STYLES } from "@/constants/statusStyles";
 import { useShipments } from "@/hooks/useShipments";
 import { useShipmentDetails } from "@/hooks/useShipmentDetails";
 import { invalidateShipmentsCache } from "@/hooks/useShipments";
 import { getSessionToken, getScopeFromSession, type Scope } from "@/lib/session";
 import { updateShipmentStatus } from "@/lib/api/shipments";
-import type { ShipmentApiStatus, ShipmentStatus } from "@/types/shipment";
+import { invalidateShipmentCache } from "@/services/shipmentService";
+import type { ShipmentApiStatus, ShipmentUIStatus } from "@/types/shipment";
 
 type ListRow = {
   id: string;
   blNumber: string;
   routeLabel: string;
-  status: ShipmentStatus;
-};
-
-const STATUS_STYLES: Record<ShipmentStatus, string> = {
-  "In Transit": "border-purple-600 bg-purple-100 text-purple-700",
-  Pending: "border-amber-500 bg-amber-100 text-amber-700",
-  Delivered: "border-emerald-500 bg-emerald-100 text-emerald-700",
-  Exceptions: "border-red-500 bg-red-50 text-red-700",
+  status: ShipmentUIStatus;
 };
 
 type TrackingPageProps = {
@@ -54,10 +49,7 @@ export default function TrackingPage({ scope = getScopeFromSession() }: Tracking
         id: String(shipment.id),
         blNumber: shipment.blNumber,
         routeLabel: shipment.route,
-        status:
-          shipment.status === "Exception"
-            ? "Exceptions"
-            : shipment.status,
+        status: shipment.status,
       }));
   }, [shipments]);
 
@@ -109,6 +101,7 @@ export default function TrackingPage({ scope = getScopeFromSession() }: Tracking
       );
 
       invalidateShipmentsCache();
+      invalidateShipmentCache(selectedShipment.id);
       refetchDetails();
       refetchShipments();
     } catch (err) {

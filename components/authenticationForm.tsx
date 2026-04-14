@@ -116,10 +116,6 @@ export default function AuthenticationForm() {
             </p>
           ) : null}
 
-          <span className="flex justify-end text-[14px] font-medium text-[#f26d21] cursor-pointer">
-            Forgot Password?
-          </span>
-
           <Button
             type="submit"
             className="mt-4 bg-[#f26d21] hover:bg-[#f26d21]/60 font-bold text-xl"
@@ -128,11 +124,6 @@ export default function AuthenticationForm() {
           >
             {isLoading ? "Logging In..." : "Log In"}
           </Button>
-
-          <p className="text-center text-[14px] font-medium text-[#9aa0b3]">
-            Do not have an account?{" "}
-            <span className="text-[#f26d21] cursor-pointer">Request Access</span>
-          </p>
         </form>
       </div>
     </div>

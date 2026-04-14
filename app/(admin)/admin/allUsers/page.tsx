@@ -7,58 +7,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Plus } from "lucide-react";
+import { useUsers } from "@/hooks/useUsers";
+import { mapUserRole } from "@/lib/api/users";
 
-type Role = "admin" | "customerService" | "user";
-
-type AppUser = {
-  id: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  createdAt: string;
-};
-
-const USERS_KEY = "pfs_users_v1";
-
-function safeParse(json: string | null): AppUser[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as AppUser[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function readUsers(): AppUser[] {
-  if (typeof window === "undefined") return [];
-  return safeParse(window.localStorage.getItem(USERS_KEY));
-}
-
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: string }) {
   if (role === "admin")
-    return <Badge className="bg-orange-500 text-white hover:bg-orange-500">Admin</Badge>;
-  if (role === "customerService")
-    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">Customer Service</Badge>;
-  return <Badge className="bg-slate-700 text-white hover:bg-slate-700">User</Badge>;
+    return <Badge className="bg-purple-600 text-white hover:bg-purple-600">{mapUserRole(role)}</Badge>;
+  if (role === "customer_service")
+    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">{mapUserRole(role)}</Badge>;
+  return <Badge className="bg-slate-500 text-white hover:bg-slate-500">{mapUserRole(role)}</Badge>;
 }
 
 export default function AllUsersPage() {
   const router = useRouter();
-  const [users, setUsers] = React.useState<AppUser[]>([]);
-
-  React.useEffect(() => {
-    const load = () => setUsers(readUsers());
-    load();
-
-    window.addEventListener("users-changed", load);
-    window.addEventListener("storage", load);
-    return () => {
-      window.removeEventListener("users-changed", load);
-      window.removeEventListener("storage", load);
-    };
-  }, []);
+  const { users, loading, error } = useUsers();
 
   const sorted = React.useMemo(() => {
     return [...users].sort(
@@ -102,9 +64,9 @@ export default function AllUsersPage() {
                 <div
                   key={u.id}
                   className="grid grid-cols-12 items-center px-4 py-3 cursor-pointer hover:bg-muted/20"
-                  onClick={() => router.push(`/admin/allUsers/${encodeURIComponent(u.id)}`)}
+                  onClick={() => router.push(`/admin/allUsers/${encodeURIComponent(String(u.id))}`)}
                 >
-                  <div className="col-span-3 text-sm font-medium text-[#121826]">{u.username}</div>
+                  <div className="col-span-3 text-sm font-medium text-[#121826]">{u.name}</div>
                   <div className="col-span-5 text-sm text-muted-foreground">{u.email}</div>
                   <div className="col-span-2">
                     <RoleBadge role={u.role} />
@@ -115,7 +77,19 @@ export default function AllUsersPage() {
                 </div>
               ))}
 
-              {sorted.length === 0 && (
+              {loading && (
+                <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  Loading users...
+                </div>
+              )}
+
+              {!loading && error && (
+                <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  {error}
+                </div>
+              )}
+
+              {!loading && !error && sorted.length === 0 && (
                 <div className="px-4 py-10 text-center text-sm text-muted-foreground">
                   No users found.
                 </div>

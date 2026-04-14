@@ -1,31 +1,66 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getAgents, type Agent } from "@/lib/api/agent";
+import { useEffect, useMemo, useState } from "react";
+import {
+  fetchAgents,
+  invalidateAgentsCache,
+  type AgentUI,
+} from "@/services/agentService";
 
-export function useAgents(token: string | null) {
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+export function useAgents() {
+  const [agents, setAgents] = useState<AgentUI[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    if (!token) return;
+    let cancelled = false;
 
-    const loadAgents = async () => {
-      setIsLoading(true);
+    const loadAgents = async (forceRefresh = false) => {
       setError(null);
+      if (forceRefresh || reloadKey === 0) {
+        setLoading(true);
+      }
+
       try {
-        const data = await getAgents(token);
+        const data = await fetchAgents(forceRefresh);
+        if (cancelled) return;
         setAgents(data);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load agents");
+        if (cancelled) return;
+        setAgents([]);
+        setError(err instanceof Error ? err.message : "Failed to load agents.");
       } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
-    loadAgents();
-  }, [token]);
+    void loadAgents();
 
-  return { agents, isLoading, error };
+    const reload = () => {
+      void loadAgents();
+    };
+
+    window.addEventListener("session-changed", reload);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("session-changed", reload);
+    };
+  }, [reloadKey]);
+
+  return useMemo(
+    () => ({
+      agents,
+      loading,
+      error,
+      refetch: () => {
+        invalidateAgentsCache();
+        setReloadKey((value) => value + 1);
+      },
+    }),
+    [agents, error, loading]
+  );
 }

@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getShipmentById } from "@/lib/api/shipments";
-import { getSessionToken } from "@/lib/session";
+import { fetchShipmentById, invalidateShipmentCache } from "@/services/shipmentService";
 import type { Shipment } from "@/types/shipment";
 
-export function useShipmentDetails(id?: string) {
+type UseShipmentDetailsOptions = {
+  fromAgentId?: string;
+};
+
+export function useShipmentDetails(id?: string, options: UseShipmentDetailsOptions = {}) {
   const [data, setData] = useState<Shipment | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,19 +25,11 @@ export function useShipmentDetails(id?: string) {
         return;
       }
 
-      const token = getSessionToken();
-      if (!token) {
-        setData(null);
-        setError("Missing authorization token.");
-        setLoading(false);
-        return;
-      }
-
       setLoading(true);
       setError(null);
 
       try {
-        const shipment = await getShipmentById(id, token);
+        const shipment = await fetchShipmentById(id, options.fromAgentId);
         if (!cancelled) {
           setData(shipment);
         }
@@ -55,12 +50,17 @@ export function useShipmentDetails(id?: string) {
     return () => {
       cancelled = true;
     };
-  }, [id, reloadKey]);
+  }, [id, options.fromAgentId, reloadKey]);
 
   return {
     data,
     loading,
     error,
-    refetch: () => setReloadKey((value) => value + 1),
+    refetch: () => {
+      if (id) {
+        invalidateShipmentCache(id);
+      }
+      setReloadKey((value) => value + 1);
+    },
   };
 }

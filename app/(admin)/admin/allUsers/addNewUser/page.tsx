@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ArrowLeft, Save } from "lucide-react";
+import { useCreateUser } from "@/hooks/useCreateUser";
 import {
   Select,
   SelectContent,
@@ -16,86 +17,37 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-type Role = "admin" | "customerService" | "user";
-
-type AppUser = {
-  id: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  createdAt: string;
-};
-
-const USERS_KEY = "pfs_users_v1";
-
-function safeParse(json: string | null): AppUser[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as AppUser[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function readUsers(): AppUser[] {
-  if (typeof window === "undefined") return [];
-  return safeParse(window.localStorage.getItem(USERS_KEY));
-}
-
-function writeUsers(users: AppUser[]) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  window.dispatchEvent(new Event("users-changed"));
-}
-
-function makeId() {
-  return `u_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-}
+type Role = "admin" | "customer_service" | "user";
 
 export default function AddNewUserPage() {
   const router = useRouter();
+  const { createUser, loading, error } = useCreateUser();
 
   const [email, setEmail] = React.useState("");
-  const [username, setUsername] = React.useState("");
+  const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [role, setRole] = React.useState<Role>("customerService");
+  const [role, setRole] = React.useState<Role>("customer_service");
 
-  const canSave =
+  const formIsValid =
     email.trim().includes("@") &&
-    username.trim().length >= 3 &&
+    name.trim().length >= 3 &&
     password.trim().length >= 6;
 
-  const handleSave = () => {
-    if (!canSave) return;
+  const handleSave = async () => {
+    if (!formIsValid) return;
 
-    const current = readUsers();
+    try {
+      await createUser({
+        name: name.trim(),
+        email: email.trim(),
+        password: password.trim(),
+        role,
+      });
 
-    const emailTaken = current.some(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
-    );
-    const usernameTaken = current.some(
-      (u) => u.username.toLowerCase() === username.trim().toLowerCase()
-    );
-
-    if (emailTaken || usernameTaken) {
-      console.warn("Email or username already exists");
-      return;
+      router.push("/admin/allUsers");
+    } catch (err) {
+      console.error(err);
     }
-
-    const newUser: AppUser = {
-      id: makeId(),
-      email: email.trim(),
-      username: username.trim(),
-      password: password.trim(),
-      role,
-      createdAt: new Date().toISOString(),
-    };
-
-    writeUsers([newUser, ...current]);
-
-    router.push("/admin/allUsers");
   };
 
   return (
@@ -109,10 +61,10 @@ export default function AddNewUserPage() {
         <Button
           className="gap-2 bg-orange-500 hover:bg-orange-600"
           onClick={handleSave}
-          disabled={!canSave}
+          disabled={!formIsValid || loading}
         >
           <Save className="h-4 w-4" />
-          Save
+          {loading ? "Saving..." : "Save"}
         </Button>
       </div>
 
@@ -127,8 +79,8 @@ export default function AddNewUserPage() {
               <Label>Username</Label>
               <Input
                 placeholder="Enter username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
             </div>
 
@@ -160,14 +112,14 @@ export default function AddNewUserPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="customerService">Customer Service</SelectItem>
+                  <SelectItem value="customer_service">Customer Service</SelectItem>
                   <SelectItem value="user">User (Tracking)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
-          
+          {error ? <div className="text-sm text-muted-foreground">{error}</div> : null}
         </CardContent>
       </Card>
     </div>

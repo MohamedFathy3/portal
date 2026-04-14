@@ -1,6 +1,12 @@
 // app/src/types/shipment.ts
 
-export type ShipmentStatus = "Pending" | "In Transit" | "Delivered" | "Exceptions";
+export type ShipmentStatus =
+  | "Pending"
+  | "In Transit"
+  | "On The Way"
+  | "Arrived"
+  | "Delivered"
+  | "Cancelled";
 export type ShipmentApiStatus =
   | "draft"
   | "in_transit"
@@ -9,7 +15,13 @@ export type ShipmentApiStatus =
   | "delivered"
   | "cancelled";
 
-export type ShipmentUIStatus = "Pending" | "In Transit" | "Delivered" | "Exception";
+export type ShipmentUIStatus =
+  | "Pending"
+  | "In Transit"
+  | "On The Way"
+  | "Arrived"
+  | "Delivered"
+  | "Cancelled";
 
 export type ShipmentUI = {
   id: number;

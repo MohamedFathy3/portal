@@ -3,9 +3,8 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { AGENTS as BASE_AGENTS, SHIPMENTS, type Agent } from "@/types/mock-data"
-import { getEffectiveAgentStatus } from "@/types/agent-status-store"
-import { getAllAgents } from "@/types/agents-store"
+import { useAgents } from "@/hooks/useAgents"
+import type { AgentUI } from "@/services/agentService"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -33,60 +32,27 @@ function initials(name: string) {
   return parts.slice(0, 2).map((p) => p[0]?.toUpperCase()).join("")
 }
 
-function AgentStatusBadge({ status }: { status: Agent["status"] }) {
+function AgentStatusBadge({ status }: { status: AgentUI["status"] }) {
   if (status === "Active") {
     return <Badge className="bg-orange-500 text-white hover:bg-orange-500">Active</Badge>
   }
   return <Badge variant="secondary">Inactive</Badge>
 }
 
-function getAgentCounts(agentId: string) {
-  const all = SHIPMENTS.filter((s) => s.agentId === agentId)
-  const active = all.filter((s) => s.status !== "Delivered").length
-  return { total: all.length, active }
-}
-
 export default function AgentsPage() {
   const router = useRouter()
+  const { agents, loading, error } = useAgents()
   const [query, setQuery] = React.useState("")
   const [country, setCountry] = React.useState<"All" | string>("All")
 
-  const [statusVersion, setStatusVersion] = React.useState(0)
-  React.useEffect(() => {
-    const handler = () => setStatusVersion((v) => v + 1)
-    window.addEventListener("agent-status-changed", handler)
-    window.addEventListener("storage", handler)
-    return () => {
-      window.removeEventListener("agent-status-changed", handler)
-      window.removeEventListener("storage", handler)
-    }
-  }, [])
-
-  // rerender when agents are added
-  const [agentsVersion, setAgentsVersion] = React.useState(0)
-  React.useEffect(() => {
-    const handler = () => setAgentsVersion((v) => v + 1)
-    window.addEventListener("agents-changed", handler)
-    window.addEventListener("storage", handler)
-    return () => {
-      window.removeEventListener("agents-changed", handler)
-      window.removeEventListener("storage", handler)
-    }
-  }, [])
-
-  const AGENTS = React.useMemo(() => {
-    return getAllAgents(BASE_AGENTS)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentsVersion])
-
   const countries = React.useMemo(() => {
-    const set = new Set(AGENTS.map((a) => a.country))
+    const set = new Set(agents.map((a) => a.country).filter(Boolean))
     return ["All", ...Array.from(set)]
-  }, [AGENTS])
+  }, [agents])
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    return AGENTS.filter((a) => {
+    return agents.filter((a) => {
       const matchesQuery =
         !q ||
         a.name.toLowerCase().includes(q) ||
@@ -97,8 +63,7 @@ export default function AgentsPage() {
       const matchesCountry = country === "All" ? true : a.country === country
       return matchesQuery && matchesCountry
     })
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, country, AGENTS, statusVersion])
+  }, [agents, query, country])
 
   return (
     <div className="p-6 space-y-6">
@@ -169,16 +134,11 @@ export default function AgentsPage() {
 
               <TableBody>
                 {filtered.map((agent) => {
-                  const counts = getAgentCounts(agent.id)
-                  const effectiveStatus = getEffectiveAgentStatus(agent.id, agent.status)
-
                   return (
                     <TableRow
                       key={agent.id}
                       className="cursor-pointer"
-                      onClick={() =>
-                        router.push(`/admin/agentProfile?id=${encodeURIComponent(agent.id)}`)
-                      }
+                      onClick={() => router.push(`/admin/agentDetails/${encodeURIComponent(agent.id)}`)}
                     >
                       <TableCell>
                         <div className="flex items-center gap-3">
@@ -201,10 +161,10 @@ export default function AgentsPage() {
 
                       <TableCell className="text-[#111827]">{agent.phone}</TableCell>
 
-                      <TableCell className="text-[#111827]">{counts.active}</TableCell>
+                      <TableCell className="text-[#111827]">{agent.activeShipments}</TableCell>
 
                       <TableCell>
-                        <AgentStatusBadge status={effectiveStatus} />
+                        <AgentStatusBadge status={agent.status} />
                       </TableCell>
 
                       <TableCell onClick={(e) => e.stopPropagation()}>
@@ -216,9 +176,7 @@ export default function AgentsPage() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem
-                              onClick={() =>
-                                router.push(`/admin/agentProfile?id=${encodeURIComponent(agent.id)}`)
-                              }
+                              onClick={() => router.push(`/admin/agentDetails/${encodeURIComponent(agent.id)}`)}
                             >
                               View profile
                             </DropdownMenuItem>
@@ -234,7 +192,7 @@ export default function AgentsPage() {
                 {filtered.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-10">
-                      No agents found.
+                      {loading ? "Loading agents..." : error ? error : "No agents found."}
                     </TableCell>
                   </TableRow>
                 )}

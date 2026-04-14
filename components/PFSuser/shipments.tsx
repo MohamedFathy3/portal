@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useShipments } from "@/hooks/useShipments"
+import { STATUS_STYLES } from "@/constants/statusStyles"
 import type { Scope } from "@/lib/session"
 import type { ShipmentUI } from "@/types/shipment"
 
@@ -74,16 +75,10 @@ export default function AllShipmentsTable({ scope }: { scope: Scope }) {
       header: "Status",
       cell: ({ row }) => {
         const status = row.getValue("status") as ShipmentUI["status"]
-        const styles: Record<ShipmentUI["status"], string> = {
-          "In Transit": "border-purple-600 bg-purple-100 text-purple-700",
-          Pending: "border-amber-500 bg-amber-100 text-amber-700",
-          Delivered: "border-emerald-500 bg-emerald-100 text-emerald-700",
-          Exception: "border-red-500 bg-red-50 text-red-700",
-        }
 
         return (
           <span
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${styles[status]}`}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${STATUS_STYLES[status]}`}
           >
             <span className="h-2 w-2 rounded-full bg-current opacity-70" />
             {status}

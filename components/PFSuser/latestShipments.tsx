@@ -4,16 +4,9 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { STATUS_STYLES } from "@/constants/statusStyles";
 import { useShipments } from "@/hooks/useShipments";
 import { getScopeFromSession } from "@/lib/session";
-import type { ShipmentUI } from "@/types/shipment";
-
-const STATUS_STYLES: Record<ShipmentUI["status"], string> = {
-  "In Transit": "border-purple-600 bg-purple-100 text-purple-700",
-  Pending: "border-amber-500 bg-amber-100 text-amber-700",
-  Delivered: "border-emerald-500 bg-emerald-100 text-emerald-700",
-  Exception: "border-red-500 bg-red-50 text-red-700",
-};
 
 export default function LatestShipments() {
   const router = useRouter();

@@ -6,68 +6,30 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Plus, Users } from "lucide-react";
+import { useUsers } from "@/hooks/useUsers";
+import { mapUserRole } from "@/lib/api/users";
 
-type Role = "admin" | "customerService" | "user";
-
-type AppUser = {
-  id: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  createdAt: string;
-};
-
-const USERS_KEY = "pfs_users_v1";
-
-function safeParse(json: string | null): AppUser[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as AppUser[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function readUsers(): AppUser[] {
-  if (typeof window === "undefined") return [];
-  return safeParse(window.localStorage.getItem(USERS_KEY));
-}
-
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: string }) {
   if (role === "admin")
-    return <Badge className="bg-orange-500 text-white hover:bg-orange-500">Admin</Badge>;
-  if (role === "customerService")
-    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">Customer Service</Badge>;
-  return <Badge className="bg-slate-700 text-white hover:bg-slate-700">User</Badge>;
+    return <Badge className="bg-purple-600 text-white hover:bg-purple-600">{mapUserRole(role)}</Badge>;
+  if (role === "customer_service")
+    return <Badge className="bg-blue-600 text-white hover:bg-blue-600">{mapUserRole(role)}</Badge>;
+  return <Badge className="bg-slate-500 text-white hover:bg-slate-500">{mapUserRole(role)}</Badge>;
 }
 
 export default function AdminUsersPanel() {
   const router = useRouter();
-  const [users, setUsers] = React.useState<AppUser[]>([]);
-
-  React.useEffect(() => {
-    const load = () => setUsers(readUsers());
-    load();
-
-    window.addEventListener("users-changed", load);
-    window.addEventListener("storage", load);
-    return () => {
-      window.removeEventListener("users-changed", load);
-      window.removeEventListener("storage", load);
-    };
-  }, []);
+  const { users, loading, error } = useUsers();
 
   const stats = React.useMemo(() => {
     const total = users.length;
     const admins = users.filter((u) => u.role === "admin").length;
-    const cs = users.filter((u) => u.role === "customerService").length;
+    const cs = users.filter((u) => u.role === "customer_service").length;
     const endUsers = users.filter((u) => u.role === "user").length;
     return { total, admins, cs, endUsers };
   }, [users]);
 
-  const latest = React.useMemo(() => {
+  const displayedUsers = React.useMemo(() => {
     return [...users]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 5);
@@ -125,10 +87,10 @@ export default function AdminUsersPanel() {
           </div>
 
           <div className="divide-y">
-            {latest.map((u) => (
+            {displayedUsers.map((u) => (
               <div key={u.id} className="px-4 py-3 flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-medium text-[#121826]">{u.username}</div>
+                  <div className="text-sm font-medium text-[#121826]">{u.name}</div>
                   <div className="text-xs text-muted-foreground">{u.email}</div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -140,7 +102,17 @@ export default function AdminUsersPanel() {
               </div>
             ))}
 
-            {latest.length === 0 && (
+            {loading && (
+              <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                Loading users...
+              </div>
+            )}
+
+            {!loading && error && (
+              <div className="px-4 py-10 text-center text-sm text-muted-foreground">{error}</div>
+            )}
+
+            {!loading && !error && displayedUsers.length === 0 && (
               <div className="px-4 py-10 text-center text-sm text-muted-foreground">
                 No users yet. Click <span className="font-medium">Add User</span>.
               </div>
