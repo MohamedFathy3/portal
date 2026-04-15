@@ -22,6 +22,21 @@ function formatEventDateForApi(date: Date) {
   return `${year}-${month}-${day}`
 }
 
+function normalizeEventDate(value: unknown, fallback: string) {
+  if (typeof value !== "string" || !value.trim()) return fallback
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed.toISOString()
+}
+
+function readUpdatedShipmentPayload(response: unknown) {
+  if (!response || typeof response !== "object") return null
+  if ("data" in response && response.data && typeof response.data === "object") {
+    return response.data as Record<string, unknown>
+  }
+
+  return response as Record<string, unknown>
+}
+
 export default function AdminShipmentDetailsPage() {
   const params = useParams<{ id: string }>()
   const searchParams = useSearchParams()
@@ -86,7 +101,7 @@ export default function AdminShipmentDetailsPage() {
     })
 
     try {
-      await updateShipmentStatus(
+      const response = await updateShipmentStatus(
         data.id,
         {
           status: normalizedStatus,
@@ -96,8 +111,55 @@ export default function AdminShipmentDetailsPage() {
         },
         token
       )
+      const updatedShipment = readUpdatedShipmentPayload(response)
+      const resolvedStatus = (updatedShipment?.status as ShipmentApiStatus | undefined) ?? normalizedStatus
+      const resolvedLocation =
+        typeof updatedShipment?.location === "string" ? updatedShipment.location.trim() : normalizedLocation
+      const resolvedDescription =
+        typeof updatedShipment?.last_event_description === "string"
+          ? updatedShipment.last_event_description.trim()
+          : normalizedDescription
+      const resolvedEventDate = normalizeEventDate(updatedShipment?.event_date, nextEventDate)
+      const resolvedStatusLabel = mapShipmentStatus(resolvedStatus) as Shipment["status"]
+
+      updateShipmentItem({
+        id: data.id,
+        status: resolvedStatus,
+        location: resolvedLocation,
+        last_event_description: resolvedDescription,
+        event_date: resolvedEventDate,
+      })
+      syncShipmentStatusAcrossAgentCaches(data.id, resolvedStatus)
+      updateShipmentCache(data.id, (current) =>
+        current
+          ? {
+              ...current,
+              status: resolvedStatusLabel,
+              rawStatus: resolvedStatus,
+              trackingEvents: [
+                {
+                  id: `${current.id}-event-${Date.now()}`,
+                  status: resolvedStatusLabel,
+                  location: resolvedLocation,
+                  description: resolvedDescription,
+                  eventDate: resolvedEventDate,
+                  createdAt: resolvedEventDate,
+                },
+                ...current.trackingEvents.filter(
+                  (event) =>
+                    !(
+                      event.status === nextStatusLabel &&
+                      event.location === normalizedLocation &&
+                      event.description === normalizedDescription &&
+                      event.eventDate === nextEventDate
+                    )
+                ),
+              ],
+            }
+          : current
+      )
       showSuccess("Shipment updated successfully")
-    } catch (err) {
+    } catch {
       updateShipmentItem({
         id: previousShipment.id,
         status: previousShipment.rawStatus,
@@ -105,7 +167,7 @@ export default function AdminShipmentDetailsPage() {
       syncShipmentStatusAcrossAgentCaches(previousShipment.id, previousShipment.rawStatus)
       adjustAgentActiveShipmentsByName(previousShipment.agent, activeShipmentsDelta * -1)
       updateShipmentCache(previousShipment.id, previousShipment)
-      const message = err instanceof Error ? err.message : "Failed to update shipment status."
+      const message = "Failed to update shipment status"
       setUpdateError(message)
       showError(message)
     } finally {

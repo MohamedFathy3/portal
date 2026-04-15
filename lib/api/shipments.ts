@@ -63,7 +63,7 @@ function getShipmentDetailsEndpoint(id: string | number) {
 
 function getChangeStatusEndpoint(id: string | number) {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-  const pathname = `/api/shipment/${id}/change-status`;
+  const pathname = `/api/shipments/${id}/change-status`;
   return baseUrl ? new URL(pathname, baseUrl).toString() : pathname;
 }
 
@@ -305,7 +305,7 @@ export async function updateShipmentStatus(
   const endpoint = getChangeStatusEndpoint(id);
 
   const response = await fetch(endpoint, {
-    method: "PUT",
+    method: "POST",
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
@@ -317,14 +317,6 @@ export async function updateShipmentStatus(
   const responseBody = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const backendMessage =
-      typeof responseBody === "object" &&
-      responseBody !== null &&
-      "message" in responseBody &&
-      typeof responseBody.message === "string"
-        ? responseBody.message
-        : "Failed to update shipment status";
-
     console.error("Shipment status update failed", {
       endpoint,
       status: response.status,
@@ -332,7 +324,7 @@ export async function updateShipmentStatus(
       responseBody,
     });
 
-    throw new Error(backendMessage || "Failed to update shipment status");
+    throw new Error("Failed to update shipment status");
   }
 
   return responseBody;
