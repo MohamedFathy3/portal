@@ -6,9 +6,21 @@ import ShipmentDetails from "@/components/shipment/ShipmentDetails"
 import { useShipmentDetails } from "@/hooks/useShipmentDetails"
 import { updateShipmentStatus } from "@/lib/api/shipments"
 import { getSessionToken } from "@/lib/session"
-import { invalidateShipmentsCache } from "@/hooks/useShipments"
-import { invalidateShipmentCache } from "@/services/shipmentService"
-import type { ShipmentApiStatus } from "@/types/shipment"
+import { adjustAgentActiveShipmentsByName } from "@/hooks/useAgents"
+import { updateShipmentItem } from "@/hooks/useShipments"
+import { updateShipmentCache } from "@/services/shipmentService"
+import type { Shipment, ShipmentApiStatus } from "@/types/shipment"
+import { mapShipmentStatus } from "@/lib/statusMapper"
+import { showError } from "@/lib/utils/showError"
+import { showSuccess } from "@/lib/utils/showSuccess"
+import { syncShipmentStatusAcrossAgentCaches } from "@/services/agentService"
+
+function formatEventDateForApi(date: Date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
 
 export default function AdminShipmentDetailsPage() {
   const params = useParams<{ id: string }>()
@@ -16,7 +28,7 @@ export default function AdminShipmentDetailsPage() {
   const shipmentId = params?.id ? decodeURIComponent(params.id) : undefined
   const fromAgentId = searchParams.get("fromAgent") || undefined
   const isFromAgent = Boolean(fromAgentId)
-  const { data, loading, error, refetch } = useShipmentDetails(shipmentId, { fromAgentId })
+  const { data, loading, error } = useShipmentDetails(shipmentId, { fromAgentId })
   const [isUpdating, setIsUpdating] = React.useState(false)
   const [updateError, setUpdateError] = React.useState<string | null>(null)
 
@@ -36,25 +48,66 @@ export default function AdminShipmentDetailsPage() {
     setIsUpdating(true)
     setUpdateError(null)
 
+    const previousShipment = data
+    const normalizedStatus = payload.status
+    const normalizedLocation = payload.location.trim()
+    const normalizedDescription = payload.description.trim()
+    const nextEventDate = new Date(payload.eventDate).toISOString()
+    const nextEventDateForApi = formatEventDateForApi(payload.eventDate)
+    const nextStatusLabel = mapShipmentStatus(normalizedStatus) as Shipment["status"]
+    const wasDelivered = previousShipment.rawStatus === "delivered"
+    const willBeDelivered = normalizedStatus === "delivered"
+    const activeShipmentsDelta = wasDelivered === willBeDelivered ? 0 : willBeDelivered ? -1 : 1
+
+    updateShipmentItem({
+      id: data.id,
+      status: normalizedStatus,
+      last_event_description: normalizedDescription,
+      location: normalizedLocation,
+      event_date: nextEventDate,
+    })
+    syncShipmentStatusAcrossAgentCaches(data.id, normalizedStatus)
+    adjustAgentActiveShipmentsByName(previousShipment.agent, activeShipmentsDelta)
+    updateShipmentCache(data.id, {
+      ...data,
+      status: nextStatusLabel,
+      rawStatus: normalizedStatus,
+      trackingEvents: [
+        {
+          id: `${data.id}-event-${Date.now()}`,
+          status: nextStatusLabel,
+          location: normalizedLocation,
+          description: normalizedDescription,
+          eventDate: nextEventDate,
+          createdAt: nextEventDate,
+        },
+        ...data.trackingEvents,
+      ],
+    })
+
     try {
       await updateShipmentStatus(
         data.id,
         {
-          status: payload.status,
-          location: payload.location,
-          last_event_description: payload.description,
-          event_date: new Date(payload.eventDate).toISOString(),
+          status: normalizedStatus,
+          location: normalizedLocation,
+          last_event_description: normalizedDescription,
+          event_date: nextEventDateForApi,
         },
         token
       )
-
-      invalidateShipmentCache(data.id)
-      invalidateShipmentsCache()
-      refetch()
+      showSuccess("Shipment updated successfully")
     } catch (err) {
+      updateShipmentItem({
+        id: previousShipment.id,
+        status: previousShipment.rawStatus,
+      })
+      syncShipmentStatusAcrossAgentCaches(previousShipment.id, previousShipment.rawStatus)
+      adjustAgentActiveShipmentsByName(previousShipment.agent, activeShipmentsDelta * -1)
+      updateShipmentCache(previousShipment.id, previousShipment)
       const message = err instanceof Error ? err.message : "Failed to update shipment status."
       setUpdateError(message)
-      throw err
+      showError(message)
     } finally {
       setIsUpdating(false)
     }

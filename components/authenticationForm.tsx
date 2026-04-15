@@ -7,7 +7,7 @@ import { User, Key } from "lucide-react";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { login } from "@/lib/api/auth";
-import { writeSession, type Role } from "@/lib/session";
+import { buildSession, syncSession, type Role } from "@/lib/session";
 
 function redirectForRole(role: Role) {
   if (role === "admin") return "/admin";
@@ -30,16 +30,15 @@ export default function AuthenticationForm() {
     try {
       const result = await login(email.trim(), password);
 
-      window.localStorage.setItem("auth_token", result.token);
-
-      writeSession({
-        userId: String(result.data.id),
-        role: result.data.role,
-        email: result.data.email,
-        username: result.data.name,
-        loginAt: new Date().toISOString(),
-        token: result.token,
-      });
+      syncSession(
+        buildSession({
+          userId: result.data.id,
+          role: result.data.role,
+          email: result.data.email,
+          username: result.data.name,
+          token: result.token,
+        })
+      );
 
       router.push(redirectForRole(result.data.role));
     } catch (err) {

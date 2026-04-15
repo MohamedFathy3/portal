@@ -1,3 +1,6 @@
+import type { ShipmentApiItem } from "@/types/shipment";
+import { apiClient } from "@/lib/api/client";
+
 type ShipmentPayload = {
   bl_number: string;
   salesman: string;
@@ -14,33 +17,44 @@ type ShipmentPayload = {
   status: "draft";
 };
 
+type CreateShipmentResponse = {
+  data?: ShipmentApiItem | null;
+  id?: number | string;
+  message?: string;
+};
+
+function normalizeCreatedShipment(payload: CreateShipmentResponse | null) {
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+
+  if (payload.data && typeof payload.data === "object") {
+    return payload.data;
+  }
+
+  if (payload.id !== undefined && payload.id !== null) {
+    return { id: payload.id } satisfies ShipmentApiItem;
+  }
+
+  return null;
+}
+
 export async function createShipment(data: ShipmentPayload, token: string) {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
   const endpoint = baseUrl ? new URL("/api/shipment", baseUrl).toString() : "/api/shipment";
 
-  const response = await fetch(endpoint, {
+  const payload = await apiClient<CreateShipmentResponse | null>(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(data),
+    fallbackMessage: "Unable to create shipment right now.",
   });
 
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : "Failed to create shipment";
-
-    throw new Error(message);
-  }
-
-  return payload;
+  return {
+    payload: payload as CreateShipmentResponse | null,
+    data: normalizeCreatedShipment(payload as CreateShipmentResponse | null),
+  };
 }

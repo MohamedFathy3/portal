@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation"
 import { useAgentDetails } from "@/hooks/useAgentDetails"
 import { toggleAgentStatus } from "@/services/agentService"
 import { STATUS_STYLES } from "@/constants/statusStyles"
+import { showError } from "@/lib/utils/showError"
+import { showSuccess } from "@/lib/utils/showSuccess"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -99,8 +101,10 @@ export default function AgentDetailsPage({
       if (typeof syncedActive === "boolean") {
         updateStatus(syncedActive)
       }
-    } catch {
+      showSuccess("Agent status updated successfully")
+    } catch (error) {
       updateStatus(isAgentActive)
+      showError(error instanceof Error ? error.message : undefined)
     } finally {
       setIsToggling(false)
     }

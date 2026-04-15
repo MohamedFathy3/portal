@@ -26,6 +26,7 @@ import { createShippingLine } from "@/lib/api/shippingLine";
 import { useRequireAuth } from "@/hooks/useAuthToken";
 import { useAgents } from "@/hooks/useAgents";
 import { useShippingLines } from "@/hooks/useShippingLines";
+import { showError } from "@/lib/utils/showError";
 import {
   saveShipmentPreviewData,
   type ContainerFormValue,
@@ -45,7 +46,7 @@ export default function NewShipmentPage() {
   const pathname = usePathname();
   const token = useRequireAuth();
 
-  const { agents, isLoading: isLoadingAgents } = useAgents(token);
+  const { agents, isLoading: isLoadingAgents } = useAgents();
   const {
     shippingLines,
     isLoading: isLoadingLines,
@@ -98,7 +99,7 @@ export default function NewShipmentPage() {
       setNewLineName("");
       setLineDialogOpen(false);
     } catch (error) {
-      alert(error instanceof Error ? error.message : "Failed to create shipping line");
+      showError(error instanceof Error ? error.message : undefined);
     } finally {
       setIsCreatingLine(false);
     }

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { readSession, type Role } from "@/lib/session";
+import { getSessionToken, readSession, type Role } from "@/lib/session";
 
 export default function RequireRole({
   allow,
@@ -12,21 +12,41 @@ export default function RequireRole({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const [isReady, setIsReady] = React.useState(false);
 
   React.useEffect(() => {
-    const s = readSession();
+    const syncAccess = () => {
+      const session = readSession();
+      const token = getSessionToken();
 
-    // not logged in -> go login
-    if (!s) {
-      router.replace("/");
-      return;
-    }
+      if (!session) {
+        if (!token) {
+          router.replace("/");
+          return;
+        }
 
-    // logged in but not allowed -> send to correct home
-    if (!allow.includes(s.role)) {
-      router.replace(s.role === "admin" ? "/admin" : "/customerService");
-    }
+        return;
+      }
+
+      if (!allow.includes(session.role)) {
+        router.replace(session.role === "admin" ? "/admin" : "/customerService");
+        return;
+      }
+
+      setIsReady(true);
+    };
+
+    syncAccess();
+
+    window.addEventListener("session-changed", syncAccess);
+    return () => {
+      window.removeEventListener("session-changed", syncAccess);
+    };
   }, [router, allow]);
+
+  if (!isReady) {
+    return null;
+  }
 
   return <>{children}</>;
 }

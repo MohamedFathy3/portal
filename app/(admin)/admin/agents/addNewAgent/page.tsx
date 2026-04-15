@@ -3,7 +3,11 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { COUNTRY_OPTIONS, createAgent } from "@/services/agentService"
+import { createAgent } from "@/services/agentService"
+import { useAgents } from "@/hooks/useAgents"
+import { useCountries } from "@/hooks/useCountries"
+import { showError } from "@/lib/utils/showError"
+import { showSuccess } from "@/lib/utils/showSuccess"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -18,67 +22,222 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
+const AGENT_DRAFT_KEY = "add-agent-form-draft"
+
+type AgentDraft = {
+  name: string
+  email: string
+  company: string
+  location: string
+  phoneLocal: string
+  countryId?: number
+  countryName?: string
+  countryCode?: string
+  countryKey?: string
+}
+
 function digitsOnly(value: string) {
   return value.replace(/[^\d]/g, "")
 }
 
+function readCountryDialCode(country?: {
+  key?: string | number | null
+  dial?: string | number | null
+  dial_code?: string | number | null
+  phone_code?: string | number | null
+}) {
+  const rawValue =
+    country?.key ??
+    country?.dial ??
+    country?.dial_code ??
+    country?.phone_code ??
+    ""
+
+  const value = String(rawValue).trim()
+  if (!value) return ""
+  return value.startsWith("+") ? value : `+${value}`
+}
+
+function readCountryCode(country?: {
+  code?: string | null
+}) {
+  return country?.code?.trim() || ""
+}
+
+function formatCountryOption(country: {
+  name: string
+  code?: string | null
+  key?: string | number | null
+  dial?: string | number | null
+  dial_code?: string | number | null
+  phone_code?: string | number | null
+}) {
+  const code = readCountryCode(country)
+  const dial = readCountryDialCode(country)
+  return [country.name, code ? `(${code})` : "", dial].filter(Boolean).join(" ")
+}
+
+function readDraft() {
+  if (typeof window === "undefined") return null
+
+  try {
+    const raw = window.localStorage.getItem(AGENT_DRAFT_KEY)
+    return raw ? (JSON.parse(raw) as AgentDraft) : null
+  } catch {
+    return null
+  }
+}
+
+function writeDraft(draft: AgentDraft) {
+  if (typeof window === "undefined") return
+  window.localStorage.setItem(AGENT_DRAFT_KEY, JSON.stringify(draft))
+}
+
+function clearDraft() {
+  if (typeof window === "undefined") return
+  window.localStorage.removeItem(AGENT_DRAFT_KEY)
+}
+
 export default function AddNewAgentPage() {
   const router = useRouter()
+  const { addItem } = useAgents()
+  const { countries, loading: countriesLoading, loadingMore, hasMore, loadMore } = useCountries()
+  const [draftLoaded, setDraftLoaded] = React.useState(false)
+  const initialDraftRef = React.useRef<AgentDraft | null>(null)
+  const [countrySearch, setCountrySearch] = React.useState("")
 
-  const [name, setName] = React.useState("")
-  const [email, setEmail] = React.useState("")
-  const [company, setCompany] = React.useState("")
-  const [location, setLocation] = React.useState("") // city
+  if (typeof window !== "undefined" && initialDraftRef.current === null) {
+    initialDraftRef.current = readDraft()
+  }
+  const initialDraft = initialDraftRef.current
 
-  // country select
-  const [countryCode, setCountryCode] = React.useState<string>("EG") // default Egypt
+  const [name, setName] = React.useState(initialDraft?.name ?? "")
+  const [email, setEmail] = React.useState(initialDraft?.email ?? "")
+  const [company, setCompany] = React.useState(initialDraft?.company ?? "")
+  const [location, setLocation] = React.useState(initialDraft?.location ?? "") // city
+
+  const [countryId, setCountryId] = React.useState<number | undefined>(initialDraft?.countryId)
   const selectedCountry = React.useMemo(
-    () => COUNTRY_OPTIONS.find((c) => c.code === countryCode) ?? COUNTRY_OPTIONS[0],
-    [countryCode]
+    () => countries.find((country) => country.id === countryId),
+    [countries, countryId]
   )
+  const filteredCountries = React.useMemo(() => {
+    const query = countrySearch.trim().toLowerCase()
+    if (!query) return countries
+
+    return countries.filter((country) => {
+      const name = country.name.toLowerCase()
+      const code = readCountryCode(country).toLowerCase()
+      return name.includes(query) || code.includes(query)
+    })
+  }, [countries, countrySearch])
 
   // phone digits only (without +20)
-  const [phoneLocal, setPhoneLocal] = React.useState("")
+  const [phoneLocal, setPhoneLocal] = React.useState(initialDraft?.phoneLocal ?? "")
   const [isSaving, setIsSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
   const fullPhone = React.useMemo(() => {
-    const dial = selectedCountry.dial
+    const dial = readCountryDialCode(selectedCountry)
     const local = digitsOnly(phoneLocal)
     return local ? `${dial}${local}` : dial
-  }, [selectedCountry.dial, phoneLocal])
+  }, [phoneLocal, selectedCountry])
+
+  React.useEffect(() => {
+    if (countries.length === 0) return
+
+    const hasSelectedCountry = countryId !== undefined
+      ? countries.some((country) => country.id === countryId)
+      : false
+
+    if (hasSelectedCountry) {
+      setDraftLoaded(true)
+      return
+    }
+
+    const draftCountryId = initialDraft?.countryId
+    if (draftCountryId && countries.some((country) => country.id === draftCountryId)) {
+      setCountryId(draftCountryId)
+      setDraftLoaded(true)
+      return
+    }
+
+    setCountryId(countries[0]?.id)
+    setDraftLoaded(true)
+  }, [countries, countryId, initialDraft])
+
+  React.useEffect(() => {
+    if (!draftLoaded) return
+
+    writeDraft({
+      name,
+      email,
+      company,
+      location,
+      phoneLocal,
+      countryId,
+      countryName: selectedCountry?.name ?? "",
+      countryCode: readCountryCode(selectedCountry),
+      countryKey: readCountryDialCode(selectedCountry),
+    })
+  }, [company, countryId, draftLoaded, email, location, name, phoneLocal, selectedCountry])
 
   const canSave =
     !isSaving &&
     name.trim().length >= 2 &&
     email.trim().includes("@") &&
     location.trim().length >= 2 &&
-    selectedCountry.name.trim().length >= 2 &&
+    Boolean(countryId) &&
     digitsOnly(phoneLocal).length >= 6 // minimal sanity check
 
   const onSave = async () => {
+    if (!countryId) {
+      showError("Please select a country")
+      return
+    }
+
     if (!canSave) return
 
     setIsSaving(true)
     setError(null)
 
     try {
-      const id = await createAgent({
+      const createdAgent = await createAgent({
         name,
         company,
         email,
-        phone_number: `${selectedCountry.dial}${digitsOnly(phoneLocal)}`,
-        countryCode,
+        phone_number: `${readCountryDialCode(selectedCountry)}${digitsOnly(phoneLocal)}`,
+        country_id: countryId,
         location,
       })
 
-      router.push(`/admin/agentDetails/${encodeURIComponent(id)}`)
+      clearDraft()
+      addItem(createdAgent)
+      showSuccess("Agent created successfully")
+      router.push(`/admin/agentDetails/${encodeURIComponent(createdAgent.id)}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create agent.")
+      const message = err instanceof Error ? err.message : "Something went wrong. Please try again."
+      setError(message)
+      showError(message)
     } finally {
       setIsSaving(false)
     }
   }
+
+  const handleCountryScroll = React.useCallback(
+    (event: React.UIEvent<HTMLDivElement>) => {
+      if (!hasMore || loadingMore) return
+
+      const element = event.currentTarget
+      const distanceToBottom =
+        element.scrollHeight - element.scrollTop - element.clientHeight
+
+      if (distanceToBottom < 40) {
+        void loadMore()
+      }
+    },
+    [hasMore, loadMore, loadingMore]
+  )
 
   return (
     <div className="p-6 space-y-6">
@@ -146,18 +305,42 @@ export default function AddNewAgentPage() {
             <div className="space-y-2">
               <Label>Country</Label>
               <Select
-                value={countryCode}
-                onValueChange={setCountryCode}
+                value={countryId !== undefined ? String(countryId) : undefined}
+                onValueChange={(value) => setCountryId(Number(value))}
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Select country" />
+                  <SelectValue placeholder={countriesLoading ? "Loading..." : "Select country"} />
                 </SelectTrigger>
-                <SelectContent>
-                  {COUNTRY_OPTIONS.map((c) => (
-                    <SelectItem key={c.code} value={c.code}>
-                      {c.name} ({c.dial})
+                <SelectContent
+                  viewportClassName="max-h-[300px] overflow-y-auto"
+                  viewportProps={{
+                    onScroll: handleCountryScroll,
+                  }}
+                >
+                  <div className="sticky top-0 z-10 bg-popover p-1">
+                    <Input
+                      value={countrySearch}
+                      onChange={(e) => setCountrySearch(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder="Search country or code"
+                      className="h-8"
+                    />
+                  </div>
+                  {filteredCountries.map((country) => (
+                    <SelectItem key={country.id} value={String(country.id)}>
+                      {formatCountryOption(country)}
                     </SelectItem>
                   ))}
+                  {!countriesLoading && filteredCountries.length === 0 ? (
+                    <div className="px-2 py-2 text-sm text-muted-foreground">
+                      No countries found.
+                    </div>
+                  ) : null}
+                  {loadingMore ? (
+                    <div className="px-2 py-2 text-sm text-muted-foreground">
+                      Loading more countries...
+                    </div>
+                  ) : null}
                 </SelectContent>
               </Select>
               <div className="text-xs text-muted-foreground">
@@ -169,7 +352,7 @@ export default function AddNewAgentPage() {
             <div className="space-y-2">
               <Label>Phone Number</Label>
               <div className="flex gap-2">
-                <Input value={selectedCountry.dial} readOnly className="w-[110px]" />
+                <Input value={readCountryDialCode(selectedCountry)} readOnly className="w-[110px]" />
                 <Input
                   placeholder="Local number (digits only)"
                   value={phoneLocal}

@@ -1,4 +1,6 @@
+import { registerAppStateReset } from "@/lib/appStateReset";
 import { getSessionToken } from "@/lib/session";
+import { apiClient } from "@/lib/api/client";
 
 type UserApiItem = {
   id?: number | string;
@@ -86,27 +88,6 @@ function getTokenOrThrow() {
   return token;
 }
 
-async function parseApiResponse<T extends { message?: string }>(
-  response: Response,
-  fallbackMessage: string
-) {
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : fallbackMessage;
-
-    throw new Error(message);
-  }
-
-  return (payload ?? {}) as T;
-}
-
 export function mapUserRole(role: string) {
   return roleMap[role as keyof typeof roleMap] ?? role;
 }
@@ -123,9 +104,18 @@ function mapUserToUI(user: UserApiItem): UserUI {
   };
 }
 
+export function normalizeCreatedUser(payload: CreateUserResponse) {
+  return payload.data ? mapUserToUI(payload.data) : null;
+}
+
 export function invalidateUsersCache() {
   usersCache = null;
+  usersInflight = null;
 }
+
+registerAppStateReset(() => {
+  invalidateUsersCache();
+});
 
 function updateUsersCacheWithCreatedUser(user: UserUI) {
   if (!usersCache) return;
@@ -153,16 +143,15 @@ export async function fetchUsersIndex(forceRefresh = false) {
     return usersInflight;
   }
 
-  usersInflight = fetch(getEndpoint(USERS_INDEX_PATH), {
+  usersInflight = apiClient<UsersIndexResponse>(getEndpoint(USERS_INDEX_PATH), {
     method: "POST",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({}),
+    fallbackMessage: "Unable to load users right now.",
   })
-    .then((response) => parseApiResponse<UsersIndexResponse>(response, "Failed to load users."))
     .then((payload) => {
       const nextCache: UsersCache = {
         data: Array.isArray(payload.data) ? payload.data.map(mapUserToUI) : [],
@@ -171,7 +160,9 @@ export async function fetchUsersIndex(forceRefresh = false) {
         token,
       };
 
-      usersCache = nextCache;
+      if (getSessionToken() === token) {
+        usersCache = nextCache;
+      }
       return nextCache;
     })
     .finally(() => {
@@ -184,17 +175,15 @@ export async function fetchUsersIndex(forceRefresh = false) {
 export async function createUser(payload: CreateUserPayload) {
   const token = getTokenOrThrow();
 
-  const response = await fetch(getEndpoint(USERS_PATH), {
+  const result = await apiClient<CreateUserResponse>(getEndpoint(USERS_PATH), {
     method: "POST",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
+    fallbackMessage: "Unable to create user right now.",
   });
-
-  const result = await parseApiResponse<CreateUserResponse>(response, "Failed to create user.");
   if (result.data) {
     updateUsersCacheWithCreatedUser(mapUserToUI(result.data));
   } else {

@@ -1,6 +1,6 @@
-import { getCountries } from "@/lib/api/country";
+import { registerAppStateReset } from "@/lib/appStateReset";
+import { apiClient } from "@/lib/api/client";
 import { getSessionToken } from "@/lib/session";
-import { COUNTRY_OPTIONS, getCountryOptionByCode, matchesCountryName } from "@/lib/countries";
 import type { ShipmentApiItem } from "@/types/shipment";
 import { mapShipmentStatus } from "@/lib/statusMapper";
 
@@ -45,7 +45,7 @@ export type CreateAgentInput = {
   company: string;
   email: string;
   phone_number: string;
-  countryCode: string;
+  country_id: number;
   location: string;
 };
 
@@ -87,8 +87,7 @@ let agentsInflight: Promise<AgentUI[]> | null = null;
 const agentDetailsCache = new Map<string, AgentDetailsUI>();
 const agentDetailsInflight = new Map<string, Promise<AgentDetailsUI>>();
 const rawAgentShipmentsCache = new Map<string, ShipmentApiItem[]>();
-let countriesCache: { id: number; name: string }[] | null = null;
-let countriesInflight: Promise<{ id: number; name: string }[]> | null = null;
+const agentDetailsListeners = new Set<(id: string) => void>();
 
 function getEndpoint(pathname: string) {
   return API_BASE ? new URL(pathname, API_BASE).toString() : pathname;
@@ -100,27 +99,6 @@ function getTokenOrThrow() {
     throw new Error("Missing authorization token.");
   }
   return token;
-}
-
-async function parseApiResponse<T extends { message?: string }>(
-  response: Response,
-  fallbackMessage: string
-): Promise<T> {
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : fallbackMessage;
-
-    throw new Error(message);
-  }
-
-  return (payload ?? {}) as T;
 }
 
 function readCountryName(country: AgentApiItem["country"]) {
@@ -155,6 +133,10 @@ function mapAgentToUI(agent: AgentApiItem): AgentUI {
   };
 }
 
+export function normalizeAgentToUI(agent: AgentApiItem) {
+  return mapAgentToUI(agent);
+}
+
 function mapShipmentToUI(shipment: ShipmentApiItem): AgentShipmentUI {
   return {
     id: String(shipment.id ?? ""),
@@ -178,33 +160,26 @@ function mapAgentDetailsToUI(agent: AgentApiItem): AgentDetailsUI {
 }
 
 async function requestAgents(token: string) {
-  const response = await fetch(getEndpoint(AGENTS_PATH), {
+  const payload = await apiClient<AgentIndexResponse>(getEndpoint(AGENTS_PATH), {
     method: "POST",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({}),
+    fallbackMessage: "Unable to load agents right now.",
   });
-
-  const payload = await parseApiResponse<AgentIndexResponse>(response, "Failed to load agents.");
   return Array.isArray(payload.data) ? payload.data : [];
 }
 
 async function requestAgentById(id: string, token: string) {
-  const response = await fetch(getEndpoint(`${AGENT_PATH}/${id}`), {
+  const payload = await apiClient<AgentDetailsResponse>(getEndpoint(`${AGENT_PATH}/${id}`), {
     method: "GET",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
     },
+    fallbackMessage: "Unable to load agent details right now.",
   });
-
-  const payload = await parseApiResponse<AgentDetailsResponse>(
-    response,
-    "Failed to load agent details."
-  );
 
   if (!payload.data || typeof payload.data !== "object") {
     throw new Error("Agent not found.");
@@ -213,41 +188,15 @@ async function requestAgentById(id: string, token: string) {
   return payload.data;
 }
 
-async function loadCountries(token: string) {
-  if (countriesCache) {
-    return countriesCache;
+function emitAgentDetailsChange(id: string) {
+  for (const listener of agentDetailsListeners) {
+    listener(id);
   }
-
-  if (countriesInflight) {
-    return countriesInflight;
-  }
-
-  countriesInflight = getCountries(token)
-    .then((countries) => {
-      countriesCache = countries;
-      return countries;
-    })
-    .finally(() => {
-      countriesInflight = null;
-    });
-
-  return countriesInflight;
-}
-
-async function resolveCountryId(countryCode: string, token: string) {
-  const selectedCountry = getCountryOptionByCode(countryCode);
-  const countries = await loadCountries(token);
-  const match = countries.find((country) => matchesCountryName(selectedCountry, country.name));
-
-  if (!match) {
-    throw new Error(`Unable to resolve country ID for ${selectedCountry.name}.`);
-  }
-
-  return match.id;
 }
 
 export function invalidateAgentsCache() {
   agentsCache = null;
+  agentsInflight = null;
 }
 
 export function invalidateAgentDetailsCache(id?: string) {
@@ -261,10 +210,23 @@ export function invalidateAgentDetailsCache(id?: string) {
   agentDetailsCache.delete(id);
   agentDetailsInflight.delete(id);
   rawAgentShipmentsCache.delete(id);
+  emitAgentDetailsChange(id);
 }
+
+registerAppStateReset(() => {
+  invalidateAgentsCache();
+  invalidateAgentDetailsCache();
+});
 
 export function getCachedAgentDetails(id: string) {
   return agentDetailsCache.get(id) ?? null;
+}
+
+export function subscribeToAgentDetailsCache(listener: (id: string) => void) {
+  agentDetailsListeners.add(listener);
+  return () => {
+    agentDetailsListeners.delete(listener);
+  };
 }
 
 export function getCachedAgentShipment(agentId: string, shipmentId: string) {
@@ -288,7 +250,50 @@ function syncAgentStatus(id: string, active: boolean) {
       ...cachedDetails,
       status: active ? "Active" : "Inactive",
     });
+    emitAgentDetailsChange(id);
   }
+}
+
+function syncAgentShipmentsInCaches(shipmentId: string, status: string) {
+  for (const [agentId, shipments] of rawAgentShipmentsCache.entries()) {
+    const hasShipment = shipments.some((shipment) => String(shipment.id ?? "") === shipmentId);
+    if (!hasShipment) continue;
+
+    const nextShipments = shipments.map((shipment) =>
+      String(shipment.id ?? "") === shipmentId ? { ...shipment, status } : shipment
+    );
+    rawAgentShipmentsCache.set(agentId, nextShipments);
+
+    if (agentsCache) {
+      agentsCache = {
+        ...agentsCache,
+        data: agentsCache.data.map((agent) =>
+          agent.id === agentId
+            ? {
+                ...agent,
+                activeShipments: nextShipments.filter((shipment) => !isDeliveredStatus(shipment.status)).length,
+              }
+            : agent
+        ),
+      };
+    }
+
+    const details = agentDetailsCache.get(agentId);
+    if (details) {
+      agentDetailsCache.set(agentId, {
+        ...details,
+        shipments: details.shipments.map((shipment) =>
+          shipment.id === shipmentId ? { ...shipment, status: mapShipmentStatus(status) } : shipment
+        ),
+        activeShipments: nextShipments.filter((shipment) => !isDeliveredStatus(shipment.status)).length,
+      });
+      emitAgentDetailsChange(agentId);
+    }
+  }
+}
+
+export function syncShipmentStatusAcrossAgentCaches(shipmentId: string, status: string) {
+  syncAgentShipmentsInCaches(shipmentId, status);
 }
 
 export function updateAgentStatusInCache(id: string, active: boolean) {
@@ -309,11 +314,17 @@ export async function fetchAgents(forceRefresh = false) {
   agentsInflight = requestAgents(token)
     .then((agents) => {
       const mapped = agents.map(mapAgentToUI);
+      if (getSessionToken() !== token) {
+        return mapped;
+      }
+
       agentsCache = { data: mapped, token };
       for (const agent of agents) {
         const id = String(agent.id ?? "");
         if (!id) continue;
         rawAgentShipmentsCache.set(id, Array.isArray(agent.shipments) ? agent.shipments : []);
+        agentDetailsCache.set(id, mapAgentDetailsToUI(agent));
+        emitAgentDetailsChange(id);
       }
 
       return mapped;
@@ -346,8 +357,13 @@ export async function fetchAgentById(id: string, forceRefresh = false) {
   const request = requestAgentById(id, token)
     .then((agent) => {
       const mapped = mapAgentDetailsToUI(agent);
+      if (getSessionToken() !== token) {
+        return mapped;
+      }
+
       agentDetailsCache.set(id, mapped);
       rawAgentShipmentsCache.set(id, Array.isArray(agent.shipments) ? agent.shipments : []);
+      emitAgentDetailsChange(id);
       return mapped;
     })
     .finally(() => {
@@ -360,58 +376,64 @@ export async function fetchAgentById(id: string, forceRefresh = false) {
 
 export async function createAgent(data: CreateAgentInput) {
   const token = getTokenOrThrow();
-  const country_id = await resolveCountryId(data.countryCode, token);
 
   const payload: CreateAgentPayload = {
     name: data.name.trim(),
     company: data.company.trim(),
     email: data.email.trim(),
     phone_number: data.phone_number.trim(),
-    country_id,
+    country_id: data.country_id,
     location: data.location.trim(),
   };
 
-  const response = await fetch(getEndpoint(AGENT_PATH), {
+  const result = await apiClient<{ data?: AgentApiItem | null; message?: string }>(
+    getEndpoint(AGENT_PATH),
+    {
     method: "POST",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
-  });
-
-  const result = await parseApiResponse<{ data?: AgentApiItem | null; message?: string }>(
-    response,
-    "Failed to create agent."
+    fallbackMessage: "Unable to create agent right now.",
+    }
   );
 
-  invalidateAgentsCache();
-  invalidateAgentDetailsCache();
-
-  const createdId = result.data?.id;
-  if (createdId === undefined || createdId === null) {
+  const createdAgent = result.data;
+  const createdId = createdAgent?.id;
+  if (createdId === undefined || createdId === null || !createdAgent) {
     throw new Error("Agent created but no ID was returned.");
   }
 
-  return String(createdId);
+  const mappedAgent = mapAgentToUI(createdAgent);
+
+  if (agentsCache) {
+    agentsCache = {
+      data: [mappedAgent, ...agentsCache.data.filter((agent) => agent.id !== mappedAgent.id)],
+      token,
+    };
+  }
+
+  agentDetailsCache.set(String(createdId), mapAgentDetailsToUI(createdAgent));
+  rawAgentShipmentsCache.set(String(createdId), Array.isArray(createdAgent.shipments) ? createdAgent.shipments : []);
+  emitAgentDetailsChange(String(createdId));
+
+  return mappedAgent;
 }
 
 export async function toggleAgentStatus(id: string) {
   const token = getTokenOrThrow();
-  const response = await fetch(getEndpoint(`${AGENT_PATH}/${id}/active`), {
-    method: "PUT",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  const payload = await parseApiResponse<{
+  const payload = await apiClient<{
     data?: { active?: boolean | null } | null;
     active?: boolean | null;
     message?: string;
-  }>(response, "Failed to update agent status.");
+  }>(getEndpoint(`${AGENT_PATH}/${id}/active`), {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    fallbackMessage: "Unable to update agent status right now.",
+  });
 
   const nextActive =
     typeof payload.data?.active === "boolean"
@@ -426,5 +448,3 @@ export async function toggleAgentStatus(id: string) {
 
   return nextActive;
 }
-
-export { COUNTRY_OPTIONS };

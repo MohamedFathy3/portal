@@ -15,6 +15,8 @@ import type {
   UpdateShipmentStatusPayload,
 } from "@/types/shipment";
 import { mapShipmentStatus, normalizeApiStatus } from "@/lib/statusMapper";
+import { apiClient } from "@/lib/api/client";
+import { registerAppStateReset } from "@/lib/appStateReset";
 
 const DEFAULT_REQUEST: ShipmentIndexRequest = {
   filters: {},
@@ -24,6 +26,18 @@ const DEFAULT_REQUEST: ShipmentIndexRequest = {
   paginate: 1,
   deleted: false,
 };
+
+type TrackingLookupMode = "bl" | "container";
+
+const shipmentLookupCache = new Map<string, ShipmentApiItem | null>();
+
+export function invalidateShipmentLookupCache() {
+  shipmentLookupCache.clear();
+}
+
+registerAppStateReset(() => {
+  invalidateShipmentLookupCache();
+});
 
 function getShipmentsEndpoint(page?: number) {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
@@ -49,26 +63,8 @@ function getShipmentDetailsEndpoint(id: string | number) {
 
 function getChangeStatusEndpoint(id: string | number) {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-  const pathname = `/api/shipments/${id}/change-status`;
+  const pathname = `/api/shipment/${id}/change-status`;
   return baseUrl ? new URL(pathname, baseUrl).toString() : pathname;
-}
-
-async function parseApiResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : fallbackMessage;
-
-    throw new Error(message);
-  }
-
-  return payload as T;
 }
 
 function readPersonName(value: ShipmentApiItem["salesman"] | ShipmentApiItem["agent"]) {
@@ -192,25 +188,23 @@ function normalizeShipmentDetails(payload: ShipmentDetailsResponse): ShipmentApi
 }
 
 export async function fetchShipmentsPage(
-  token: string,
+  token?: string | null,
   request: Partial<ShipmentIndexRequest> = {},
   page?: number
 ): Promise<ShipmentIndexResponse> {
-  const response = await fetch(getShipmentsEndpoint(page), {
+  return apiClient<ShipmentIndexResponse>(getShipmentsEndpoint(page), {
     method: "POST",
     cache: "no-store",
     headers: {
       "Content-Type": "application/json",
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({
       ...DEFAULT_REQUEST,
       ...request,
     }),
+    fallbackMessage: "Unable to load shipments right now.",
   });
-
-  return parseApiResponse<ShipmentIndexResponse>(response, "Failed to load shipments");
 }
 
 function normalizeData(payload: ShipmentIndexResponse): ShipmentApiItem[] {
@@ -226,7 +220,7 @@ function normalizeLinks(payload: ShipmentIndexResponse): ShipmentApiLinks | unde
 }
 
 export async function fetchAllShipments(
-  token: string,
+  token?: string | null,
   request: Partial<ShipmentIndexRequest> = {}
 ): Promise<ShipmentIndexResponse> {
   const firstPage = await fetchShipmentsPage(token, request, 1);
@@ -261,17 +255,18 @@ export async function fetchAllShipments(
   };
 }
 
-export async function getShipmentById(id: string | number, token: string): Promise<Shipment> {
-  const response = await fetch(getShipmentDetailsEndpoint(id), {
+export async function getShipmentById(
+  id: string | number,
+  token?: string | null
+): Promise<Shipment> {
+  const payload = await apiClient<ShipmentDetailsResponse>(getShipmentDetailsEndpoint(id), {
     method: "GET",
     cache: "no-store",
     headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
+    fallbackMessage: "Unable to load shipment details right now.",
   });
-
-  const payload = await parseApiResponse<ShipmentDetailsResponse>(response, "Failed to load shipment details");
   const shipment = normalizeShipmentDetails(payload);
 
   if (!shipment) {
@@ -286,15 +281,102 @@ export async function updateShipmentStatus(
   payload: UpdateShipmentStatusPayload,
   token: string
 ) {
-  const response = await fetch(getChangeStatusEndpoint(id), {
-    method: "POST",
+  const allowedStatuses: ShipmentApiStatus[] = [
+    "draft",
+    "in_transit",
+    "on_the_way",
+    "arrived",
+    "delivered",
+    "cancelled",
+  ];
+
+  const status = normalizeApiStatus(payload.status) as ShipmentApiStatus;
+  if (!allowedStatuses.includes(status)) {
+    throw new Error("Failed to update shipment status");
+  }
+
+  const requestPayload: UpdateShipmentStatusPayload = {
+    status,
+    location: String(payload.location ?? "").trim(),
+    last_event_description: String(payload.last_event_description ?? "").trim(),
+    event_date: String(payload.event_date ?? "").trim(),
+  };
+
+  const endpoint = getChangeStatusEndpoint(id);
+
+  const response = await fetch(endpoint, {
+    method: "PUT",
     headers: {
-      "Content-Type": "application/json",
       Accept: "application/json",
+      "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(requestPayload),
   });
 
-  return parseApiResponse<unknown>(response, "Failed to update shipment status");
+  const responseBody = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const backendMessage =
+      typeof responseBody === "object" &&
+      responseBody !== null &&
+      "message" in responseBody &&
+      typeof responseBody.message === "string"
+        ? responseBody.message
+        : "Failed to update shipment status";
+
+    console.error("Shipment status update failed", {
+      endpoint,
+      status: response.status,
+      payload: requestPayload,
+      responseBody,
+    });
+
+    throw new Error(backendMessage || "Failed to update shipment status");
+  }
+
+  return responseBody;
+}
+
+function normalizeLookup(value: string) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function matchesTrackingLookup(
+  shipment: ShipmentApiItem,
+  query: string,
+  mode: TrackingLookupMode
+) {
+  const normalizedQuery = normalizeLookup(query);
+  if (!normalizedQuery) return false;
+
+  if (mode === "bl") {
+    return normalizeLookup(shipment.bl_number || "") === normalizedQuery;
+  }
+
+  return (shipment.container || shipment.containers || []).some(
+    (container) => normalizeLookup(container.id || "") === normalizedQuery
+  );
+}
+
+export async function findShipmentByTrackingQuery(
+  query: string,
+  mode: TrackingLookupMode,
+  token?: string | null
+) {
+  const cacheKey = `${mode}:${normalizeLookup(query)}:${token ?? "public"}`;
+  if (shipmentLookupCache.has(cacheKey)) {
+    return shipmentLookupCache.get(cacheKey) ?? null;
+  }
+
+  const response = await fetchAllShipments(token, {
+    perPage: 100,
+    paginate: 1,
+  });
+
+  const matched =
+    response.data.find((shipment) => matchesTrackingLookup(shipment, query, mode)) ?? null;
+
+  shipmentLookupCache.set(cacheKey, matched);
+  return matched;
 }

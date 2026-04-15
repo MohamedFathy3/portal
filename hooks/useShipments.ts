@@ -1,200 +1,264 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { fetchAllShipments, mapShipmentToUI } from "@/lib/api/shipments";
+import { useEffect, useMemo } from "react";
+import { fetchAllShipments, mapShipmentToDetails, mapShipmentToUI } from "@/lib/api/shipments";
+import { registerAppStateReset } from "@/lib/appStateReset";
 import { getSessionToken, readSession, type Scope, type Session } from "@/lib/session";
-import type { ShipmentApiItem, ShipmentApiLinks, ShipmentApiMeta, ShipmentUI } from "@/types/shipment";
+import { attachShipmentUser, filterShipmentsByUser } from "@/lib/shipmentVisibility";
+import { saveShipments } from "@/lib/shipmentsStore";
+import type {
+  ShipmentApiItem,
+  ShipmentApiLinks,
+  ShipmentApiMeta,
+  ShipmentUI,
+} from "@/types/shipment";
+import { createSharedResourceStore } from "@/hooks/sharedResourceStore";
 
 type UseShipmentsOptions = {
   scope: Scope;
 };
 
-type ShipmentsCache = {
+type ShipmentsState = {
   data: ShipmentApiItem[];
   meta?: ShipmentApiMeta;
   links?: ShipmentApiLinks;
-  token: string;
-  fetchedAt: number;
+  loading: boolean;
+  error: string | null;
+  initialized: boolean;
+  token: string | null;
 };
 
-const SHIPMENTS_STALE_TIME = 5 * 60 * 1000;
+const store = createSharedResourceStore<ShipmentApiItem, ShipmentApiMeta, ShipmentApiLinks>({
+  data: [],
+  meta: undefined,
+  links: undefined,
+  loading: false,
+  error: null,
+  initialized: false,
+});
 
-let cachedShipments: ShipmentsCache | null = null;
-let inflightRequest: Promise<ShipmentsCache> | null = null;
+let currentToken: string | null = null;
+let inflight: Promise<void> | null = null;
 
-function normalizeValue(value: unknown): string {
-  return String(value ?? "").trim().toLowerCase();
+function getState(): ShipmentsState {
+  const state = store.getState();
+  return {
+    ...state,
+    token: currentToken,
+  };
 }
 
-function matchesSessionOwner(shipment: ShipmentApiItem, session: Session | null): boolean {
-  if (!session) return false;
-
-  const idCandidates = [
-    shipment.created_by_user_id,
-    shipment.createdByUserId,
-    shipment.created_by,
-    shipment.createdBy,
-    shipment.user_id,
-    shipment.userId,
-    shipment.salesman_id,
-    shipment.salesmanId,
-    shipment.salesman?.id,
-    shipment.user?.id,
-    shipment.created_by_user?.id,
-  ]
-    .map(normalizeValue)
-    .filter(Boolean);
-
-  const textCandidates = [
-    shipment.salesman_name,
-    shipment.salesmanName,
-    typeof shipment.salesman === "string" ? shipment.salesman : shipment.salesman?.name,
-    shipment.created_by_name,
-    shipment.createdByName,
-    shipment.user?.name,
-    shipment.user?.email,
-    shipment.created_by_user?.name,
-    shipment.created_by_user?.email,
-  ]
-    .map(normalizeValue)
-    .filter(Boolean);
-
-  const sessionIds = [session.userId].map(normalizeValue).filter(Boolean);
-  const sessionTexts = [session.username, session.email, session.userId].map(normalizeValue).filter(Boolean);
-
-  if (idCandidates.some((candidate) => sessionIds.includes(candidate))) {
-    return true;
-  }
-
-  return textCandidates.some((candidate) => sessionTexts.includes(candidate));
+function setShipmentsStore(
+  updater: ShipmentsState | ((current: ShipmentsState) => ShipmentsState)
+) {
+  const nextState = typeof updater === "function" ? updater(getState()) : updater;
+  currentToken = nextState.token;
+  store.setState({
+    data: nextState.data,
+    meta: nextState.meta,
+    links: nextState.links,
+    loading: nextState.loading,
+    error: nextState.error,
+    initialized: nextState.initialized,
+  });
+  saveShipments(nextState.data.map(mapShipmentToDetails));
 }
 
-function filterShipmentsByScope(shipments: ShipmentApiItem[], scope: Scope, session: Session | null) {
-  if (scope === "all" || session?.role === "admin") {
+function filterShipmentsByScope(
+  shipments: ShipmentApiItem[],
+  scope: Scope,
+  session: Session | null
+) {
+  if (scope === "all" && session?.role === "admin") {
     return shipments;
   }
 
-  return shipments.filter((shipment) => matchesSessionOwner(shipment, session));
+  return filterShipmentsByUser(shipments, session);
 }
 
-function isCacheFresh(token: string) {
-  return (
-    cachedShipments !== null &&
-    cachedShipments.token === token &&
-    Date.now() - cachedShipments.fetchedAt < SHIPMENTS_STALE_TIME
-  );
+export function resetShipmentsStore() {
+  inflight = null;
+  setShipmentsStore({
+    data: [],
+    meta: undefined,
+    links: undefined,
+    loading: false,
+    error: null,
+    initialized: false,
+    token: getSessionToken(),
+  });
 }
 
-async function loadShipmentsFromSource(token: string, forceRefresh = false): Promise<ShipmentsCache> {
-  if (!forceRefresh && isCacheFresh(token) && cachedShipments) {
-    return cachedShipments;
+export async function ensureShipmentsLoaded(forceRefresh = false) {
+  const token = getSessionToken();
+  const state = getState();
+
+  if (!token) {
+    resetShipmentsStore();
+    setShipmentsStore((current) => ({
+      ...current,
+      error: "Missing authorization token.",
+      initialized: true,
+    }));
+    return;
   }
 
-  if (!forceRefresh && inflightRequest) {
-    return inflightRequest;
+  if (!forceRefresh && state.initialized && state.token === token) {
+    return;
   }
 
-  inflightRequest = fetchAllShipments(token)
+  if (!forceRefresh && inflight) {
+    return inflight;
+  }
+
+  setShipmentsStore((current) => ({
+    ...current,
+    loading: true,
+    error: null,
+    token,
+  }));
+
+  inflight = fetchAllShipments(token)
     .then((response) => {
-      const nextCache: ShipmentsCache = {
-        data: response.data,
-        meta: response.meta,
-        links: response.links,
-        token,
-        fetchedAt: Date.now(),
-      };
-
-      cachedShipments = nextCache;
-      return nextCache;
-    })
-    .finally(() => {
-      inflightRequest = null;
-    });
-
-  return inflightRequest;
-}
-
-export function invalidateShipmentsCache() {
-  cachedShipments = null;
-}
-
-export function useShipments({ scope }: UseShipmentsOptions) {
-  const [data, setData] = useState<ShipmentUI[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [meta, setMeta] = useState<ShipmentApiMeta | undefined>(undefined);
-  const [links, setLinks] = useState<ShipmentApiLinks | undefined>(undefined);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadShipments = async (forceRefresh = false) => {
-      const session = readSession();
-      const token = getSessionToken();
-
-      if (!token) {
-        if (!cancelled) {
-          setData([]);
-          setMeta(undefined);
-          setLinks(undefined);
-          setError("Missing authorization token.");
-          setLoading(false);
-        }
+      if (getSessionToken() !== token) {
         return;
       }
 
-      const showLoading = forceRefresh || !isCacheFresh(token);
-      if (showLoading) {
-        setLoading(true);
+      setShipmentsStore({
+        data: response.data,
+        meta: response.meta,
+        links: response.links,
+        loading: false,
+        error: null,
+        initialized: true,
+        token,
+      });
+    })
+    .catch((error: unknown) => {
+      if (getSessionToken() !== token) {
+        return;
       }
-      setError(null);
 
-      try {
-        const response = await loadShipmentsFromSource(token, forceRefresh);
-        if (cancelled) return;
+      setShipmentsStore({
+        data: [],
+        meta: undefined,
+        links: undefined,
+        loading: false,
+        error: error instanceof Error ? error.message : "Failed to load shipments.",
+        initialized: true,
+        token,
+      });
+    })
+    .finally(() => {
+      inflight = null;
+    });
 
-        const visibleShipments = filterShipmentsByScope(response.data, scope, session);
-        setData(visibleShipments.map(mapShipmentToUI));
-        setMeta(response.meta);
-        setLinks(response.links);
-      } catch (err) {
-        if (cancelled) return;
+  return inflight;
+}
 
-        setData([]);
-        setMeta(undefined);
-        setLinks(undefined);
-        setError(err instanceof Error ? err.message : "Failed to load shipments.");
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
+export function setShipments(
+  updater: ShipmentApiItem[] | ((current: ShipmentApiItem[]) => ShipmentApiItem[])
+) {
+  setShipmentsStore((current) => ({
+    ...current,
+    data: typeof updater === "function" ? updater(current.data) : updater,
+    initialized: true,
+  }));
+}
+
+export function addShipmentItem(shipment: ShipmentApiItem) {
+  const session = readSession();
+  const nextShipment = attachShipmentUser(shipment, session);
+
+  setShipmentsStore((current) => ({
+    ...current,
+    data: [
+      nextShipment,
+      ...current.data.filter(
+        (item) => String(item.id ?? "") !== String(nextShipment.id ?? "")
+      ),
+    ],
+    meta: current.meta
+      ? {
+          ...current.meta,
+          total:
+            (current.meta.total ?? current.data.length) +
+            (current.data.some(
+              (item) => String(item.id ?? "") === String(nextShipment.id ?? "")
+            )
+              ? 0
+              : 1),
         }
-      }
+      : current.meta,
+    initialized: true,
+  }));
+}
+
+export function updateShipmentItem(
+  shipment: Partial<ShipmentApiItem> & { id: string | number }
+) {
+  setShipmentsStore((current) => ({
+    ...current,
+    data: current.data.map((item) =>
+      String(item.id ?? "") === String(shipment.id) ? { ...item, ...shipment } : item
+    ),
+  }));
+}
+
+export function removeShipmentItem(id: string | number) {
+  setShipmentsStore((current) => ({
+    ...current,
+    data: current.data.filter((item) => String(item.id ?? "") !== String(id)),
+    meta: current.meta
+      ? {
+          ...current.meta,
+          total: Math.max((current.meta.total ?? current.data.length) - 1, 0),
+        }
+      : current.meta,
+  }));
+}
+
+export function invalidateShipmentsCache() {
+  resetShipmentsStore();
+}
+
+registerAppStateReset(resetShipmentsStore);
+
+export function useShipments({ scope }: UseShipmentsOptions) {
+  const state = store.useStore();
+
+  useEffect(() => {
+    void ensureShipmentsLoaded();
+
+    const handleSessionChange = () => {
+      resetShipmentsStore();
+      void ensureShipmentsLoaded(true);
     };
 
-    void loadShipments();
-
-    const reload = () => {
-      void loadShipments();
-    };
-
-    window.addEventListener("session-changed", reload);
-
+    window.addEventListener("session-changed", handleSessionChange);
     return () => {
-      cancelled = true;
-      window.removeEventListener("session-changed", reload);
+      window.removeEventListener("session-changed", handleSessionChange);
     };
-  }, [scope, reloadKey]);
+  }, []);
 
-  return {
-    data,
-    loading,
-    error,
-    meta,
-    links,
-    refetch: () => {
-      invalidateShipmentsCache();
-      setReloadKey((value) => value + 1);
-    },
-  };
+  const session = readSession();
+
+  return useMemo(() => {
+    const visibleShipments = filterShipmentsByScope(state.data, scope, session);
+    const mappedData: ShipmentUI[] = visibleShipments.map(mapShipmentToUI);
+
+    return {
+      data: mappedData,
+      shipments: mappedData,
+      loading: state.loading,
+      error: state.error,
+      meta: state.meta,
+      links: state.links,
+      setState: setShipments,
+      addItem: addShipmentItem,
+      updateItem: updateShipmentItem,
+      removeItem: removeShipmentItem,
+      refetch: () => ensureShipmentsLoaded(true),
+    };
+  }, [scope, session, state]);
 }

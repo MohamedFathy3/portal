@@ -7,11 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-
-import {
-  findShipmentByBLNormalized,
-  findShipmentByContainerNormalized,
-} from "@/lib/shipmentsStore";
+import { findShipmentByTrackingQuery } from "@/lib/api/shipments";
+import { getSessionToken } from "@/lib/session";
 
 type Mode = "bl" | "container";
 
@@ -29,7 +26,7 @@ export default function UserTrackingSearchPage() {
 
   const canSearch = query.trim().length > 0;
 
-  const onSearch = useCallback(() => {
+  const onSearch = useCallback(async () => {
     setError("");
 
     if (!query.trim()) {
@@ -37,17 +34,18 @@ export default function UserTrackingSearchPage() {
       return;
     }
 
-    const found =
-      mode === "bl"
-        ? findShipmentByBLNormalized(query)
-        : findShipmentByContainerNormalized(query);
+    try {
+      const found = await findShipmentByTrackingQuery(query, mode, getSessionToken());
 
-    if (!found?.blNumber) {
-      setError("No shipment found for this number.");
-      return;
+      if (!found?.id) {
+        setError("No shipment found for this number.");
+        return;
+      }
+
+      router.push(`/user/track/${encodeURIComponent(String(found.id))}`);
+    } catch {
+      setError("Unable to load shipment right now.");
     }
-
-    router.push(`/user/track/${encodeURIComponent(found.blNumber)}`);
   }, [mode, query, router]);
 
   return (
@@ -101,14 +99,18 @@ export default function UserTrackingSearchPage() {
                     className="h-14 text-base"
                     placeholder={placeholder}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") onSearch();
+                      if (e.key === "Enter") {
+                        void onSearch();
+                      }
                     }}
                   />
 
                   {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
                   <Button
-                    onClick={onSearch}
+                    onClick={() => {
+                      void onSearch();
+                    }}
                     disabled={!canSearch}
                     className="mt-6 h-14 w-full rounded-xl bg-[#f26d21] text-white text-base font-semibold hover:bg-[#e8641e] disabled:opacity-60 disabled:cursor-not-allowed"
                   >

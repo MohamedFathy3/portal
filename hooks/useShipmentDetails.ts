@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchShipmentById, invalidateShipmentCache } from "@/services/shipmentService";
+import {
+  fetchShipmentById,
+  getCachedShipmentById,
+  invalidateShipmentCache,
+  subscribeToShipmentCache,
+} from "@/services/shipmentService";
 import type { Shipment } from "@/types/shipment";
 
 type UseShipmentDetailsOptions = {
@@ -25,7 +30,13 @@ export function useShipmentDetails(id?: string, options: UseShipmentDetailsOptio
         return;
       }
 
-      setLoading(true);
+      const cached = getCachedShipmentById(id);
+      if (cached) {
+        setData(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
 
       try {
@@ -47,8 +58,20 @@ export function useShipmentDetails(id?: string, options: UseShipmentDetailsOptio
 
     void loadShipment();
 
+    if (!id) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubscribe = subscribeToShipmentCache((changedId) => {
+      if (cancelled || changedId !== id) return;
+      setData(getCachedShipmentById(id));
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [id, options.fromAgentId, reloadKey]);
 

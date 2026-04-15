@@ -5,32 +5,29 @@ import AdminUsersPanel from "@/components/PFSuser/AdminUsersPanel";
 import { ChartBar } from "@/components/PFSuser/barChart";
 import CountCards from "@/components/PFSuser/countCards";
 import LatestShipments from "@/components/PFSuser/latestShipments";
+import { getScopeFromSession, readSession } from "@/lib/session";
 
-type Role = "admin" | "customerService" | "user";
 type Scope = "all" | "mine";
 
-const SESSION_KEY = "pfs_session_v1";
-
-function readSession(): { role?: Role; userId?: string } | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as { role?: Role; userId?: string }) : null;
-  } catch {
-    return null;
-  }
-}
-
 export default function Dashboard() {
-  const [scope, setScope] = React.useState<Scope>("mine");
+  const [scope, setScope] = React.useState<Scope>(getScopeFromSession);
   const [isAdmin, setIsAdmin] = React.useState(false);
 
   React.useEffect(() => {
-    const session = readSession();
-    const role = session?.role;
+    const syncSessionState = () => {
+      const session = readSession();
+      const role = session?.role;
 
-    setIsAdmin(role === "admin");
-    setScope(role === "admin" ? "all" : "mine");
+      setIsAdmin(role === "admin");
+      setScope(getScopeFromSession());
+    };
+
+    syncSessionState();
+    window.addEventListener("session-changed", syncSessionState);
+
+    return () => {
+      window.removeEventListener("session-changed", syncSessionState);
+    };
   }, []);
 
   return (

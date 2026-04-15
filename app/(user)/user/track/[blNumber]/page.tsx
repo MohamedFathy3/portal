@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   PackageCheck,
@@ -16,7 +16,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 import WorldRouteMap from "@/components/PFSuser/WorldRouteMap";
-import { findShipmentByBLNormalized } from "@/lib/shipmentsStore";
+import { getShipmentById } from "@/lib/api/shipments";
+import { getSessionToken } from "@/lib/session";
 import type { Shipment, TrackingEvent, ShipmentStatus } from "@/types/shipment";
 
 function buildRoute(s: Shipment) {
@@ -134,17 +135,62 @@ function HistoryItem({
 export default function UserTrackingDetailsPage() {
   const router = useRouter();
   const params = useParams<{ blNumber: string }>();
-  const blParam = decodeURIComponent(params.blNumber || "");
+  const shipmentId = decodeURIComponent(params.blNumber || "");
+  const [shipment, setShipment] = useState<Shipment | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const shipment = useMemo(
-    () => findShipmentByBLNormalized(blParam) ?? null,
-    [blParam]
-  );
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadShipment = async () => {
+      if (!shipmentId) {
+        setShipment(null);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const data = await getShipmentById(shipmentId, getSessionToken());
+        if (cancelled) return;
+        setShipment(data);
+      } catch (err) {
+        if (cancelled) return;
+        setShipment(null);
+        setError(err instanceof Error ? err.message : "Unable to load shipment right now.");
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadShipment();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [shipmentId]);
 
   const eventsDesc = useMemo(
     () => (shipment ? sortEventsDesc(shipment.trackingEvents || []) : []),
     [shipment]
   );
+
+  if (loading) {
+    return (
+      <div className="max-w-5xl mx-auto px-6 py-10">
+        <Card className="rounded-2xl border bg-white shadow-sm">
+          <CardContent className="p-6">
+            <h2 className="text-lg font-semibold text-[#37384e]">Loading shipment...</h2>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   if (!shipment) {
     return (
@@ -155,7 +201,7 @@ export default function UserTrackingDetailsPage() {
               Shipment not found
             </h2>
             <p className="mt-2 text-sm text-gray-500">
-              No shipment found for: <span className="font-mono">{blParam}</span>
+              {error ?? "No shipment found for this number."}
             </p>
             <Button
               className="mt-6 bg-[#f26d21] hover:bg-[#e8641e]"
@@ -187,19 +233,6 @@ export default function UserTrackingDetailsPage() {
 
   const origin = `${shipment.polCity}, ${shipment.polCountry}`;
   const destination = `${shipment.podCity}, ${shipment.podCountry}`;
-
-  // Optional anchors (can expand later)
-  const anchors: Record<string, { x: number; y: number }> = {
-    "Shanghai,CN": { x: 0.20, y: 0.55 },
-    "Rotterdam,NL": { x: 0.63, y: 0.40 },
-    "Alexandria,Egypt": { x: 0.56, y: 0.52 },
-    "Dubai,UAE": { x: 0.62, y: 0.56 },
-  };
-
-  const startKey = `${shipment.polCity},${shipment.polCountry}`;
-  const endKey = `${shipment.podCity},${shipment.podCountry}`;
-  const start = anchors[startKey] ?? { x: 0.18, y: 0.52 };
-  const end = anchors[endKey] ?? { x: 0.72, y: 0.45 };
 
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8 space-y-6">
@@ -309,8 +342,8 @@ export default function UserTrackingDetailsPage() {
             <div className="relative overflow-hidden rounded-xl border border-gray-100">
               <WorldRouteMap className="h-[190px] w-full"
               geometryUrl="/world-geometry.json"
-              startLabel={shipment.polCity}
-              endLabel={shipment.podCity} />
+              startLabel={shipment.polCountry}
+              endLabel={shipment.podCountry} />
               <span className="absolute bottom-3 right-3 bg-white px-3 py-1.5 text-xs font-semibold rounded-full shadow">
                 ● Live View
               </span>

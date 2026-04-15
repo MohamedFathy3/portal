@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createShipment } from "@/lib/api/shipment";
+import { adjustAgentActiveShipmentsByName } from "@/hooks/useAgents";
+import { addShipmentItem } from "@/hooks/useShipments";
 import {
   Select,
   SelectContent,
@@ -22,6 +24,10 @@ import {
   readShipmentPreviewData,
   type ShipmentPreviewData,
 } from "@/app/src/features/shipments/previewShipmentStorage";
+import { showError } from "@/lib/utils/showError";
+import { showSuccess } from "@/lib/utils/showSuccess";
+import { readSession } from "@/lib/session";
+import type { ShipmentApiItem } from "@/types/shipment";
 
 function FormField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -38,6 +44,47 @@ function mapContainerType(type: string) {
   return type;
 }
 
+function buildCreatedShipmentFallback(
+  shipmentData: ShipmentPreviewData,
+  options: {
+    id?: string | number;
+    agentName: string;
+    shippingLineName: string;
+    userId?: string;
+    userName?: string;
+  }
+): ShipmentApiItem {
+  return {
+    id: options.id ?? Date.now(),
+    bl_number: shipmentData.bl_number,
+    salesman: shipmentData.salesman,
+    shipper: shipmentData.shipper,
+    consignee: shipmentData.consignee,
+    agent: shipmentData.agent_id
+      ? { id: shipmentData.agent_id, name: options.agentName }
+      : undefined,
+    pol_country: shipmentData.pol_country,
+    pol_city: shipmentData.pol_city,
+    pod_country: shipmentData.pod_country,
+    pod_city: shipmentData.pod_city,
+    status: "draft",
+    created_at: new Date().toISOString(),
+    user: options.userId
+      ? {
+          id: options.userId,
+          name: options.userName,
+        }
+      : undefined,
+    container: shipmentData.containers.map((container) => ({
+      id: container.id,
+      type: mapContainerType(container.type),
+    })),
+    shipping_line: shipmentData.shipping_line_id
+      ? { id: shipmentData.shipping_line_id, name: options.shippingLineName }
+      : undefined,
+  };
+}
+
 export default function PreviewShipmentPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -46,7 +93,7 @@ export default function PreviewShipmentPage() {
   const [shipmentData, setShipmentData] = useState<ShipmentPreviewData | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const { agents } = useAgents(token);
+  const { agents } = useAgents();
   const { shippingLines } = useShippingLines(token);
 
   useEffect(() => {
@@ -63,7 +110,8 @@ export default function PreviewShipmentPage() {
     setShipmentData(previewData);
   }, [token, router, pathname]);
 
-  const getAgentName = (id?: number) => agents.find((a) => a.id === id)?.name || "—";
+  const getAgentName = (id?: number) =>
+    agents.find((a) => Number(a.id) === id)?.name || "—";
   const getShippingLineName = (id?: number) =>
     shippingLines.find((l) => l.id === id)?.name || "—";
 
@@ -71,7 +119,8 @@ export default function PreviewShipmentPage() {
     if (!token || !shipmentData) return;
     setIsSubmitting(true);
     try {
-      await createShipment(
+      const session = readSession();
+      const result = await createShipment(
         {
           bl_number: shipmentData.bl_number,
           salesman: shipmentData.salesman,
@@ -92,11 +141,23 @@ export default function PreviewShipmentPage() {
         },
         token
       );
+      const createdShipment =
+        result.data ??
+        buildCreatedShipmentFallback(shipmentData, {
+          id: result.payload?.id,
+          agentName: getAgentName(shipmentData.agent_id),
+          shippingLineName: getShippingLineName(shipmentData.shipping_line_id),
+          userId: session?.userId,
+          userName: session?.username,
+        });
+      addShipmentItem(createdShipment);
+      adjustAgentActiveShipmentsByName(getAgentName(shipmentData.agent_id), 1);
       clearShipmentPreviewData();
+      showSuccess("Shipment created successfully");
       const basePath = pathname.startsWith("/customerService") ? "/customerService" : "/admin";
       router.push(basePath);
-    } catch {
-      alert("Failed to save shipment");
+    } catch (error) {
+      showError(error instanceof Error ? error.message : undefined);
     } finally {
       setIsSubmitting(false);
     }

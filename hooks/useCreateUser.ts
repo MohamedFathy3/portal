@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { createUser, invalidateUsersCache } from "@/lib/api/users";
+import { createUser, normalizeCreatedUser } from "@/lib/api/users";
+import { addUserItem } from "@/hooks/useUsers";
 
 type CreateUserInput = {
   name: string;
@@ -20,7 +21,10 @@ export function useCreateUser() {
 
     try {
       const response = await createUser(input);
-      invalidateUsersCache();
+      const createdUser = normalizeCreatedUser(response);
+      if (createdUser) {
+        addUserItem(createdUser);
+      }
       return response;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to create user.";

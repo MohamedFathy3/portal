@@ -4,21 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutGrid, PackagePlus, Archive, MapPin, Users } from "lucide-react";
 import * as React from "react";
+import { readSession, type Role } from "@/lib/session";
 
-type Role = "admin" | "customerService" | "user";
-
-const SESSION_KEY = "pfs_session_v1";
-
-function readRole(): Role | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { role?: Role };
-    return parsed?.role ?? null;
-  } catch {
-    return null;
-  }
+function readRole() {
+  return readSession()?.role ?? null;
 }
 
 type Item = {

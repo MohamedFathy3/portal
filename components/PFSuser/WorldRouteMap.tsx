@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { resolveCountryIso3 } from "@/lib/countryGeometry";
 
 type Geometry = Record<string, string>;
 
@@ -8,13 +9,9 @@ type Props = {
   className?: string;
   geometryUrl?: string;
 
-  /** labels only (recommended) */
+  /** labels only */
   startLabel?: string;
   endLabel?: string;
-
-  /** optional override if you already have good coordinates */
-  start?: { x: number; y: number; label?: string };
-  end?: { x: number; y: number; label?: string };
 };
 
 const DEFAULT_GEOMETRY_URL =
@@ -23,55 +20,92 @@ const DEFAULT_GEOMETRY_URL =
 const VB_W = 1000;
 const VB_H = 507;
 
-function clamp01(n: number) {
-  return Math.min(1, Math.max(0, n));
+const geometryCache = new Map<string, Geometry>();
+const geometryPromises = new Map<string, Promise<Geometry>>();
+const centroidCache = new Map<string, { x: number; y: number } | null>();
+
+function extractNumbers(path: string) {
+  return path.match(/-?\d*\.?\d+/g)?.map(Number) ?? [];
 }
 
-function toVB(p: { x: number; y: number; label?: string }) {
+function getPathCenter(path: string) {
+  const values = extractNumbers(path);
+  if (values.length < 2) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (let index = 0; index < values.length - 1; index += 2) {
+    const x = values[index];
+    const y = values[index + 1];
+
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+
+  if (
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY) ||
+    !Number.isFinite(maxX) ||
+    !Number.isFinite(maxY)
+  ) {
+    return null;
+  }
+
   return {
-    x: clamp01(p.x) * VB_W,
-    y: clamp01(p.y) * VB_H,
-    label: p.label,
+    x: (minX + maxX) / 2,
+    y: (minY + maxY) / 2,
   };
 }
 
-/**
- * Anchor points tuned for Guardian world geometry (Robinson projection)
- * These are approximate but visually correct.
- * Add more as you need.
- */
-const CITY_ANCHORS: Record<string, { x: number; y: number }> = {
-  // China
-  shanghai: { x: 0.82, y: 0.42 },
-  ningbo: { x: 0.825, y: 0.43 },
-  shenzhen: { x: 0.80, y: 0.47 },
+function getCountryPoint(geometry: Geometry | null, countryName?: string) {
+  if (!geometry || !countryName) return null;
 
-  // Netherlands
-  rotterdam: { x: 0.52, y: 0.32 },
+  const iso3 = resolveCountryIso3(countryName);
+  if (!iso3) return null;
 
-  // UAE
-  dubai: { x: 0.65, y: 0.40 },
-  "abu dhabi": { x: 0.64, y: 0.41 },
+  if (centroidCache.has(iso3)) {
+    return centroidCache.get(iso3) ?? null;
+  }
 
-  // Egypt
-  alexandria: { x: 0.58, y: 0.38 },
-  "port said": { x: 0.59, y: 0.38 },
-  damietta: { x: 0.59, y: 0.375 },
+  const path = geometry[iso3];
+  const point = path ? getPathCenter(path) : null;
+  centroidCache.set(iso3, point);
+  return point;
+}
 
-  // UK / EU common
-  london: { x: 0.50, y: 0.30 },
-  hamburg: { x: 0.52, y: 0.30 },
-  antwerp: { x: 0.515, y: 0.315 },
+async function loadGeometry(geometryUrl: string) {
+  if (geometryCache.has(geometryUrl)) {
+    return geometryCache.get(geometryUrl)!;
+  }
 
-  // US common
-  "los angeles": { x: 0.17, y: 0.38 },
-  "new york": { x: 0.28, y: 0.34 },
-};
+  const inflight = geometryPromises.get(geometryUrl);
+  if (inflight) {
+    return inflight;
+  }
 
-function anchorForLabel(label?: string) {
-  if (!label) return null;
-  const key = label.trim().toLowerCase();
-  return CITY_ANCHORS[key] ?? null;
+  const request = fetch(geometryUrl, { cache: "force-cache" })
+    .then(async (response) => {
+      if (!response.ok) {
+        throw new Error(`Failed (${response.status})`);
+      }
+
+      const payload = (await response.json()) as Geometry;
+      geometryCache.set(geometryUrl, payload);
+      return payload;
+    })
+    .finally(() => {
+      geometryPromises.delete(geometryUrl);
+    });
+
+  geometryPromises.set(geometryUrl, request);
+  return request;
 }
 
 export default function WorldRouteMap({
@@ -79,8 +113,6 @@ export default function WorldRouteMap({
   geometryUrl = DEFAULT_GEOMETRY_URL,
   startLabel,
   endLabel,
-  start,
-  end,
 }: Props) {
   const [geom, setGeom] = React.useState<Geometry | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -91,19 +123,11 @@ export default function WorldRouteMap({
     (async () => {
       try {
         setFailed(false);
-
-        const res = await fetch(geometryUrl, { cache: "force-cache" });
-        if (!res.ok) {
-          console.error("WorldRouteMap geometry fetch failed:", geometryUrl, res.status);
-          throw new Error(`Failed (${res.status})`);
-        }
-
-        const json = (await res.json()) as Geometry;
+        const json = await loadGeometry(geometryUrl);
 
         if (!alive) return;
         setGeom(json);
-      } catch (err) {
-        console.error("WorldRouteMap geometry error:", err);
+      } catch {
         if (!alive) return;
         setFailed(true);
         setGeom(null);
@@ -115,16 +139,13 @@ export default function WorldRouteMap({
     };
   }, [geometryUrl]);
 
-  // Prefer explicit coords if provided, otherwise derive from labels
-  const derivedStart = start ?? (anchorForLabel(startLabel) ? { ...anchorForLabel(startLabel)!, label: startLabel } : null);
-  const derivedEnd = end ?? (anchorForLabel(endLabel) ? { ...anchorForLabel(endLabel)!, label: endLabel } : null);
+  const startPoint =
+    getCountryPoint(geom, startLabel) ?? { x: VB_W * 0.58, y: VB_H * 0.33 };
+  const endPoint =
+    getCountryPoint(geom, endLabel) ?? { x: VB_W * 0.76, y: VB_H * 0.29 };
 
-  // safe defaults (so UI never breaks)
-  const s0 = derivedStart ?? { x: 0.80, y: 0.43, label: startLabel || "Origin" };
-  const e0 = derivedEnd ?? { x: 0.52, y: 0.32, label: endLabel || "Destination" };
-
-  const s = toVB(s0);
-  const e = toVB(e0);
+  const s = { ...startPoint, label: startLabel || "Origin" };
+  const e = { ...endPoint, label: endLabel || "Destination" };
 
   // Arc similar to your reference (high lift)
   const dx = e.x - s.x;

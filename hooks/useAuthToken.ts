@@ -2,12 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { getSessionToken } from "@/lib/session";
 
 export function getAuthToken() {
-  if (typeof window !== "undefined") {
-    return window.localStorage.getItem("auth_token");
-  }
-  return null;
+  return getSessionToken();
 }
 
 export function useRequireAuth() {

@@ -8,13 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import ShipmentDetails from "@/components/shipment/ShipmentDetails";
 import { STATUS_STYLES } from "@/constants/statusStyles";
-import { useShipments } from "@/hooks/useShipments";
+import { updateShipmentItem, useShipments } from "@/hooks/useShipments";
+import { adjustAgentActiveShipmentsByName } from "@/hooks/useAgents";
 import { useShipmentDetails } from "@/hooks/useShipmentDetails";
-import { invalidateShipmentsCache } from "@/hooks/useShipments";
 import { getSessionToken, getScopeFromSession, type Scope } from "@/lib/session";
 import { updateShipmentStatus } from "@/lib/api/shipments";
-import { invalidateShipmentCache } from "@/services/shipmentService";
-import type { ShipmentApiStatus, ShipmentUIStatus } from "@/types/shipment";
+import { updateShipmentCache } from "@/services/shipmentService";
+import type { Shipment, ShipmentApiStatus, ShipmentUIStatus } from "@/types/shipment";
+import { mapShipmentStatus } from "@/lib/statusMapper";
+import { showError } from "@/lib/utils/showError";
+import { showSuccess } from "@/lib/utils/showSuccess";
+import { syncShipmentStatusAcrossAgentCaches } from "@/services/agentService";
 
 type ListRow = {
   id: string;
@@ -27,6 +31,13 @@ type TrackingPageProps = {
   scope?: Scope;
 };
 
+function formatEventDateForApi(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function TrackingPage({ scope = getScopeFromSession() }: TrackingPageProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -34,12 +45,11 @@ export default function TrackingPage({ scope = getScopeFromSession() }: Tracking
   const [isUpdating, setIsUpdating] = useState(false);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const { data: shipments, loading: shipmentsLoading, error: shipmentsError, refetch: refetchShipments } = useShipments({ scope });
+  const { data: shipments, loading: shipmentsLoading, error: shipmentsError } = useShipments({ scope });
   const {
     data: selectedShipment,
     loading: detailsLoading,
     error: detailsError,
-    refetch: refetchDetails,
   } = useShipmentDetails(selectedId ?? undefined);
 
   const listRows: ListRow[] = useMemo(() => {
@@ -88,26 +98,70 @@ export default function TrackingPage({ scope = getScopeFromSession() }: Tracking
     setIsUpdating(true);
     setUpdateError(null);
 
+    const previousShipment = selectedShipment;
+    const normalizedStatus = payload.status;
+    const normalizedLocation = payload.location.trim();
+    const normalizedDescription = payload.description.trim();
+    const nextEventDate = new Date(payload.eventDate).toISOString();
+    const nextEventDateForApi = formatEventDateForApi(payload.eventDate);
+    const nextStatusLabel = mapShipmentStatus(normalizedStatus) as Shipment["status"];
+    const wasDelivered = previousShipment.rawStatus === "delivered";
+    const willBeDelivered = normalizedStatus === "delivered";
+    const activeShipmentsDelta = wasDelivered === willBeDelivered ? 0 : willBeDelivered ? -1 : 1;
+
+    updateShipmentItem({
+      id: selectedShipment.id,
+      status: normalizedStatus,
+      last_event_description: normalizedDescription,
+      location: normalizedLocation,
+      event_date: nextEventDate,
+    });
+    syncShipmentStatusAcrossAgentCaches(selectedShipment.id, normalizedStatus);
+    adjustAgentActiveShipmentsByName(previousShipment.agent, activeShipmentsDelta);
+    updateShipmentCache(selectedShipment.id, (current) =>
+      current
+        ? {
+            ...current,
+            status: nextStatusLabel,
+            rawStatus: normalizedStatus,
+            trackingEvents: [
+              {
+                id: `${current.id}-event-${Date.now()}`,
+                status: nextStatusLabel,
+                location: normalizedLocation,
+                description: normalizedDescription,
+                eventDate: nextEventDate,
+                createdAt: nextEventDate,
+              },
+              ...current.trackingEvents,
+            ],
+          }
+        : current
+    );
+
     try {
       await updateShipmentStatus(
         selectedShipment.id,
         {
-          status: payload.status,
-          location: payload.location,
-          last_event_description: payload.description,
-          event_date: new Date().toISOString(),
+          status: normalizedStatus,
+          location: normalizedLocation,
+          last_event_description: normalizedDescription,
+          event_date: nextEventDateForApi,
         },
         token
       );
-
-      invalidateShipmentsCache();
-      invalidateShipmentCache(selectedShipment.id);
-      refetchDetails();
-      refetchShipments();
+      showSuccess("Shipment updated successfully");
     } catch (err) {
+      updateShipmentItem({
+        id: previousShipment.id,
+        status: previousShipment.rawStatus,
+      });
+      syncShipmentStatusAcrossAgentCaches(previousShipment.id, previousShipment.rawStatus);
+      adjustAgentActiveShipmentsByName(previousShipment.agent, activeShipmentsDelta * -1);
+      updateShipmentCache(previousShipment.id, previousShipment);
       const message = err instanceof Error ? err.message : "Failed to update shipment status.";
       setUpdateError(message);
-      throw err;
+      showError(message);
     } finally {
       setIsUpdating(false);
     }

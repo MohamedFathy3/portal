@@ -1,3 +1,5 @@
+import { apiClient } from "@/lib/api/client";
+
 export type ShippingLine = {
   id: number;
   name: string;
@@ -13,27 +15,6 @@ type ShippingLineApiEnvelope<T> = {
 function getShippingLineEndpoint(pathname: string) {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
   return baseUrl ? new URL(pathname, baseUrl).toString() : pathname;
-}
-
-async function parseApiResponse<T>(
-  response: Response,
-  fallbackMessage: string
-): Promise<T> {
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : fallbackMessage;
-
-    throw new Error(message);
-  }
-
-  return payload as T;
 }
 
 function isShippingLine(value: unknown): value is ShippingLine {
@@ -79,38 +60,32 @@ function extractShippingLine(payload: unknown): ShippingLine | null {
 }
 
 export async function getShippingLines(token: string): Promise<ShippingLine[]> {
-  const response = await fetch(getShippingLineEndpoint("/api/shipping-line/index"), {
+  const payload = await apiClient<ShippingLineApiEnvelope<ShippingLine[]> | ShippingLine[]>(
+    getShippingLineEndpoint("/api/shipping-line/index"),
+    {
     method: "GET",
     cache: "no-store",
     headers: {
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
     },
+    fallbackMessage: "Unable to load shipping lines right now.",
   });
-
-  const payload = await parseApiResponse<ShippingLineApiEnvelope<ShippingLine[]> | ShippingLine[]>(
-    response,
-    "Failed to load shipping lines"
-  );
 
   return extractShippingLineList(payload);
 }
 
 export async function createShippingLine(name: string, token: string): Promise<ShippingLine | null> {
-  const response = await fetch(getShippingLineEndpoint("/api/shipping-line"), {
+  const payload = await apiClient<ShippingLineApiEnvelope<ShippingLine> | ShippingLine>(
+    getShippingLineEndpoint("/api/shipping-line"),
+    {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Accept: "application/json",
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ name }),
+    fallbackMessage: "Unable to create shipping line right now.",
   });
-
-  const payload = await parseApiResponse<ShippingLineApiEnvelope<ShippingLine> | ShippingLine>(
-    response,
-    "Failed to create shipping line"
-  );
 
   return extractShippingLine(payload);
 }

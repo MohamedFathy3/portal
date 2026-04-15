@@ -51,8 +51,6 @@ export default function CustomerServiceLayout({
         <div className="flex-1 min-w-0 flex flex-col">
           <Navbar
             title={currentTitle}
-            userName="John Doe"
-            role="Customer Service"
             avatarUrl=""
           />
 

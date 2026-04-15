@@ -40,8 +40,6 @@ export default function RootLayoutClient({
           {/* Navbar now NOT full width of screen, only this column */}
           <Navbar
             title={currentTitle}
-            userName="John Doe"
-            role="Admin"
             avatarUrl=""
           />
 

@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   fetchAgentById,
+  getCachedAgentDetails,
   invalidateAgentDetailsCache,
+  subscribeToAgentDetailsCache,
   updateAgentStatusInCache,
   type AgentDetailsUI,
 } from "@/services/agentService";
+import { updateAgentItem } from "@/hooks/useAgents";
 
 export function useAgentDetails(id?: string) {
   const [agent, setAgent] = useState<AgentDetailsUI | null>(null);
@@ -28,7 +31,11 @@ export function useAgentDetails(id?: string) {
 
     const loadAgent = async (forceRefresh = false) => {
       setError(null);
-      if (forceRefresh || reloadKey === 0) {
+      const cached = id ? getCachedAgentDetails(id) : null;
+      if (cached && !forceRefresh) {
+        setAgent(cached);
+        setLoading(false);
+      } else if (forceRefresh || reloadKey === 0) {
         setLoading(true);
       }
 
@@ -53,10 +60,16 @@ export function useAgentDetails(id?: string) {
       void loadAgent();
     };
 
+    const unsubscribe = subscribeToAgentDetailsCache((changedId) => {
+      if (cancelled || !id || changedId !== id) return;
+      setAgent(getCachedAgentDetails(id));
+    });
+
     window.addEventListener("session-changed", reload);
 
     return () => {
       cancelled = true;
+      unsubscribe();
       window.removeEventListener("session-changed", reload);
     };
   }, [id, reloadKey]);
@@ -83,6 +96,10 @@ export function useAgentDetails(id?: string) {
             : current
         );
         updateAgentStatusInCache(id, active);
+        updateAgentItem({
+          id,
+          status: active ? "Active" : "Inactive",
+        });
       },
     }),
     [agent, error, id, loading]

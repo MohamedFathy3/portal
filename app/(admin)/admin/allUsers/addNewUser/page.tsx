@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ArrowLeft, Save } from "lucide-react";
 import { useCreateUser } from "@/hooks/useCreateUser";
+import { showError } from "@/lib/utils/showError";
+import { showSuccess } from "@/lib/utils/showSuccess";
 import {
   Select,
   SelectContent,
@@ -44,9 +46,10 @@ export default function AddNewUserPage() {
         role,
       });
 
+      showSuccess("User created successfully");
       router.push("/admin/allUsers");
     } catch (err) {
-      console.error(err);
+      showError(err instanceof Error ? err.message : undefined);
     }
   };
 
