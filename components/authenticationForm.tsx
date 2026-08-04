@@ -11,9 +11,18 @@ import { buildSession, syncSession, type Role } from "@/lib/session";
 
 function redirectForRole(role: Role) {
   if (role === "admin") return "/admin";
-  if (role === "customerService") return "/customerService";
+  if (role === "customer_service") return "/customerService";
   return "/user/track";
 }
+
+function mapApiRoleToAppRole(apiRole: string): Role {
+  if (apiRole === "customer_service") return "customer_service";
+  if (apiRole === "admin") return "admin";
+  if (apiRole === "user") return "user";
+  throw new Error(`Unknown role: ${apiRole}`);
+}
+
+
 
 export default function AuthenticationForm() {
   const router = useRouter();
@@ -33,14 +42,14 @@ export default function AuthenticationForm() {
       syncSession(
         buildSession({
           userId: result.data.id,
-          role: result.data.role,
+    role: mapApiRoleToAppRole(result.data.role), // Map here
           email: result.data.email,
           username: result.data.name,
           token: result.token,
         })
       );
 
-      router.push(redirectForRole(result.data.role));
+      router.push(redirectForRole(mapApiRoleToAppRole(result.data.role)));
     } catch (err) {
       const message =
         err instanceof Error && err.message

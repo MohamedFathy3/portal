@@ -49,10 +49,10 @@ export default function Sidebar({ sidebarOpen }: SidebarProps) {
 
   // default to admin paths if role not loaded yet (prevents UI jumping)
   const basePath =
-    role === "customerService" ? "/customerService" : "/admin";
+    role === "customer_service" ? "/customerService" : "/admin";
 
   const items = baseItems
-    .filter((it) => (role === "customerService" ? !it.adminOnly : true))
+    .filter((it) => (role === "customer_service" ? !it.adminOnly : true))
     .map((it) => ({
       ...it,
       fullHref: `${basePath}${it.href || ""}`,

@@ -73,6 +73,11 @@ function filterShipmentsByScope(
     return shipments;
   }
 
+  // If no session, return empty array
+  if (!session) {
+    return [];
+  }
+
   return filterShipmentsByUser(shipments, session);
 }
 
@@ -168,6 +173,13 @@ export function setShipments(
 
 export function addShipmentItem(shipment: ShipmentApiItem) {
   const session = readSession();
+  
+  // Skip adding if no session exists
+  if (!session) {
+    console.warn("Cannot add shipment: No active session");
+    return;
+  }
+  
   const nextShipment = attachShipmentUser(shipment, session);
 
   setShipmentsStore((current) => ({
@@ -193,7 +205,6 @@ export function addShipmentItem(shipment: ShipmentApiItem) {
     initialized: true,
   }));
 }
-
 export function updateShipmentItem(
   shipment: Partial<ShipmentApiItem> & { id: string | number }
 ) {

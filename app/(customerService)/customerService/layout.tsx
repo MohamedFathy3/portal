@@ -38,7 +38,7 @@ export default function CustomerServiceLayout({
   const currentTitle = useMemo(() => getTitle(pathname), [pathname]);
 
   return (
-    <RequireRole allow={["customerService"]}>
+    <RequireRole allow={["customer_service"]}>
       <div className="min-h-screen flex">
         {/* Sidebar column */}
         {sidebarOpen ? (

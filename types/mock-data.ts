@@ -13,7 +13,7 @@ export type Agent = {
   onTimeRate: number // %
 }
 
-export type ShipmentMode = "FCL" | "AIR"
+export type ShipmentMode = "FCL" | "AIR" |"SEA"
 export type ShipmentStatus = "Pending" | "In Transit" | "Delivered" | "Exception"
 
 export type Shipment = {

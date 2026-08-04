@@ -1,6 +1,6 @@
 import { resetAppState } from "@/lib/appStateReset";
 
-export type Role = "admin" | "customerService" | "user";
+export type Role = "admin" | "customer_service" | "user";
 export type Scope = "all" | "mine";
 
 export type Session = {

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type {
   ContainerItem,
   Shipment,
@@ -13,6 +14,7 @@ import type {
   ShipmentUIStatus,
   TrackingEvent,
   UpdateShipmentStatusPayload,
+  ShipmentApiStatus, // Add this import
 } from "@/types/shipment";
 import { mapShipmentStatus, normalizeApiStatus } from "@/lib/statusMapper";
 import { apiClient } from "@/lib/api/client";
@@ -72,11 +74,30 @@ function readPersonName(value: ShipmentApiItem["salesman"] | ShipmentApiItem["ag
   return value?.name || "";
 }
 
+// Fix: Use a type guard to safely access properties
+function isShipmentApiItem(item: ShipmentApiItem | Shipment): item is ShipmentApiItem {
+  return 'pol_country' in item && 'pol_city' in item;
+}
+
 export function buildShipmentRoute(shipment: ShipmentApiItem | Shipment): string {
-  const polCity = "pol_city" in shipment ? shipment.pol_city : shipment.polCity;
-  const polCountry = "pol_country" in shipment ? shipment.pol_country : shipment.polCountry;
-  const podCity = "pod_city" in shipment ? shipment.pod_city : shipment.podCity;
-  const podCountry = "pod_country" in shipment ? shipment.pod_country : shipment.podCountry;
+  let polCity: string | undefined;
+  let polCountry: string | undefined;
+  let podCity: string | undefined;
+  let podCountry: string | undefined;
+
+  if (isShipmentApiItem(shipment)) {
+    // It's a ShipmentApiItem
+    polCity = shipment.pol_city;
+    polCountry = shipment.pol_country;
+    podCity = shipment.pod_city;
+    podCountry = shipment.pod_country;
+  } else {
+    // It's a Shipment
+    polCity = shipment.polCity;
+    polCountry = shipment.polCountry;
+    podCity = shipment.podCity;
+    podCountry = shipment.podCountry;
+  }
 
   const pol = [polCity, polCountry].filter(Boolean).join(", ").trim();
   const pod = [podCity, podCountry].filter(Boolean).join(", ").trim();
@@ -179,12 +200,26 @@ export function mapShipmentToDetails(shipment: ShipmentApiItem): Shipment {
   };
 }
 
+// Fix: Properly handle the ShipmentDetailsResponse type
 function normalizeShipmentDetails(payload: ShipmentDetailsResponse): ShipmentApiItem | null {
-  if (payload && typeof payload === "object" && "data" in payload) {
-    return payload.data && typeof payload.data === "object" ? payload.data : null;
+  // Check if payload has a data property that contains the shipment
+  if (payload && typeof payload === "object") {
+    // If it has a data property and it's an object, use that
+    if ("data" in payload && payload.data && typeof payload.data === "object") {
+      // Check if it's a valid ShipmentApiItem
+      const data = payload.data as any;
+      if (data.id || data.bl_number || data.blNumber) {
+        return data as ShipmentApiItem;
+      }
+    }
+    
+    // If the payload itself looks like a ShipmentApiItem
+    if ("id" in payload || "bl_number" in payload || "blNumber" in payload) {
+      return payload as unknown as ShipmentApiItem;
+    }
   }
 
-  return payload && typeof payload === "object" ? payload : null;
+  return null;
 }
 
 export async function fetchShipmentsPage(
@@ -290,6 +325,7 @@ export async function updateShipmentStatus(
     "cancelled",
   ];
 
+  // Use a type assertion for the status
   const status = normalizeApiStatus(payload.status) as ShipmentApiStatus;
   if (!allowedStatuses.includes(status)) {
     throw new Error("Failed to update shipment status");

@@ -1,7 +1,7 @@
 import type { Role } from "@/lib/session";
 import { apiClient } from "@/lib/api/client";
 
-type ApiRole = Role | "customer_service" | "customerservice" | "CustomerService";
+type ApiRole = Role | "customer_service" | "customerservice" | "customerService";
 
 type LoginResponse = {
   type: "admin";
@@ -25,7 +25,7 @@ type AdminDetailsResponse =
 
 function normalizeRole(role: ApiRole): Role {
   if (role === "admin" || role === "user") return role;
-  return "customerService";
+  return "customer_service";
 }
 
 function normalizeAuthUser(user: AuthUserResponse) {

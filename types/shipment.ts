@@ -6,7 +6,8 @@ export type ShipmentStatus =
   | "On The Way"
   | "Arrived"
   | "Delivered"
-  | "Cancelled";
+  | "Cancelled"
+  | "Exceptions";
 export type ShipmentApiStatus =
   | "draft"
   | "in_transit"
@@ -21,6 +22,7 @@ export type ShipmentUIStatus =
   | "On The Way"
   | "Arrived"
   | "Delivered"
+  |"Exception"
   | "Cancelled";
 
 export type ShipmentUI = {
